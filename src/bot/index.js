@@ -33,17 +33,48 @@ export function getBotClient() {
   return clientInstance;
 }
 
-export async function initBot(broadcastWs) {
+export async function initBot(broadcastWs, attempt = 1) {
   wsBroadcastFn = broadcastWs;
   const rawToken = process.env.DISCORD_TOKEN;
   const token = rawToken ? rawToken.trim().replace(/^["']|["']$/g, '') : null;
 
-  console.log('[Discord Bot] 🔄 Initializing Discord Bot...');
-  console.log(`[Discord Bot] 🔑 DISCORD_TOKEN is present: ${Boolean(token)} (length: ${token ? token.length : 0})`);
+  if (attempt === 1) {
+    console.log('[Discord Bot] 🔄 Initializing Discord Bot...');
+    console.log(`[Discord Bot] 🔑 DISCORD_TOKEN is present: ${Boolean(token)} (length: ${token ? token.length : 0})`);
+  }
 
   if (!token) {
     console.error('[Discord Bot] ❌ DISCORD_TOKEN is missing or empty in environment variables! Please configure DISCORD_TOKEN in Render Environment.');
     return null;
+  }
+
+  // Preflight check to expose Cloudflare 429 / invalid token immediately without hanging 60s
+  try {
+    const res = await fetch('https://discord.com/api/v10/gateway/bot', {
+      headers: { Authorization: `Bot ${token}` },
+      signal: AbortSignal.timeout(10000)
+    });
+    const retryAfter = res.headers.get('retry-after');
+    const cfRay = res.headers.get('cf-ray');
+    if (res.status === 429) {
+      const bodyPreview = await res.text().catch(() => '');
+      const waitMs = Math.min(120000, Math.max(10000, retryAfter ? Math.ceil(Number(retryAfter) * 1000) : 30000));
+      console.error(`[Discord Bot Preflight] 🚫 HTTP 429 Rate Limited by Discord/Cloudflare on this Render IP! Retry-After: ${retryAfter || 'unknown'}s, CF-Ray: ${cfRay || 'n/a'}. Body: ${bodyPreview.slice(0, 160)}`);
+      console.log(`[Discord Bot] ⏳ Waiting ${Math.round(waitMs / 1000)}s due to 429 before retrying (attempt ${attempt + 1})...`);
+      setTimeout(() => {
+        if (!clientInstance?.isReady()) {
+          initBot(broadcastWs, attempt + 1).catch(() => {});
+        }
+      }, waitMs);
+      return null;
+    }
+    if (res.status === 401) {
+      console.error('[Discord Bot Preflight] ❌ HTTP 401 Unauthorized — DISCORD_TOKEN in Render is invalid or was reset!');
+      return null;
+    }
+    console.log(`[Discord Bot Preflight] ✅ Discord REST /gateway/bot reachable (HTTP ${res.status})`);
+  } catch (preflightErr) {
+    console.warn('[Discord Bot Preflight] ⚠️ Preflight check warning:', preflightErr.message);
   }
 
   // Use standard non-privileged intents so the bot connects immediately without requiring privileged intent whitelisting
@@ -58,9 +89,13 @@ export async function initBot(broadcastWs) {
 
   // Debug logger to expose Cloudflare 429s, websocket state, or gateway handshake delays
   client.on('debug', (msg) => {
-    if (msg.includes('Hit a 429') || msg.includes('429') || msg.includes('heartbeat') || msg.includes('token') || msg.includes('Ready') || msg.includes('Session') || msg.includes('Connecting') || msg.includes('Identif') || msg.includes('Shard')) {
+    if (!client.isReady() || msg.includes('429') || msg.includes('Ready') || msg.includes('Session') || msg.includes('Connecting') || msg.includes('Identif') || msg.includes('Shard') || msg.includes('WS =>')) {
       console.log('[Discord Bot Debug]', msg);
     }
+  });
+
+  client.rest.on('rateLimited', (info) => {
+    console.warn(`[Discord Bot REST RateLimit] Route: ${info.route}, Limit: ${info.limit}, RetryAfter: ${info.retryAfter}ms, Global: ${info.global}`);
   });
 
   // Error listeners to prevent unhandled EventEmitter error crashes
@@ -205,39 +240,33 @@ export async function initBot(broadcastWs) {
     }
   });
 
-  const attemptLogin = async (attempt = 1) => {
-    let timer;
-    let loginPromise;
-    try {
-      console.log(`[Discord Bot] ⏳ Connecting to Discord Gateway via client.login() (attempt ${attempt})...`);
-      loginPromise = client.login(token);
-      const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Gateway connection timed out after 30 seconds. Discord Gateway handshake took too long.')), 30000);
-      });
-      await Promise.race([loginPromise, timeoutPromise]);
-      clearTimeout(timer);
-      console.log('[Discord Bot] 📡 client.login() connected! Gateway handshake completed.');
-      return client;
-    } catch (err) {
-      clearTimeout(timer);
-      if (loginPromise) loginPromise.catch(() => {});
-      console.error(`[Discord Bot] ❌ Login failed (attempt ${attempt}):`, err.message);
-      // Do not retry on invalid token errors
-      if (err.code === 'TokenInvalid' || err.message?.includes('invalid token')) {
-        return null;
-      }
-      const delayMs = Math.min(30000, 5000 * attempt);
-      console.log(`[Discord Bot] 🔁 Retrying Discord Gateway connection in ${delayMs / 1000}s...`);
-      setTimeout(() => {
-        if (!client.isReady()) {
-          attemptLogin(attempt + 1).catch(() => {});
-        }
-      }, delayMs);
+  let timer;
+  let loginPromise;
+  try {
+    console.log(`[Discord Bot] ⏳ Connecting to Discord Gateway via client.login() (attempt ${attempt})...`);
+    loginPromise = client.login(token);
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Gateway connection timed out after 60 seconds. Discord Gateway handshake took too long.')), 60000);
+    });
+    await Promise.race([loginPromise, timeoutPromise]);
+    clearTimeout(timer);
+    console.log('[Discord Bot] 📡 client.login() connected! Gateway handshake completed.');
+    return client;
+  } catch (err) {
+    clearTimeout(timer);
+    if (loginPromise) loginPromise.catch(() => {});
+    await client.destroy().catch(() => {});
+    console.error(`[Discord Bot] ❌ Login failed (attempt ${attempt}):`, err.message);
+    if (err.code === 'TokenInvalid' || err.message?.includes('invalid token')) {
       return null;
     }
-  };
-
-  return await attemptLogin(1);
+    const delayMs = Math.min(30000, 5000 * attempt);
+    console.log(`[Discord Bot] 🔁 Retrying Discord Gateway connection with fresh client in ${delayMs / 1000}s...`);
+    setTimeout(() => {
+      initBot(broadcastWs, attempt + 1).catch(() => {});
+    }, delayMs);
+    return null;
+  }
 }
 
 async function registerSlashCommands(client) {
