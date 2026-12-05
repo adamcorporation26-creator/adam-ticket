@@ -577,7 +577,8 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
       }
     }
 
-    const serverBaseUrl = (process.env.APP_URL || process.env.BASE_URL || `http://localhost:${process.env.PORT || 3001}`).replace(/\/$/, '');
+    const rawBaseUrl = process.env.APP_URL || process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${process.env.PORT || 3001}`;
+    const serverBaseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
     const webTranscriptUrl = targetTicket ? `${serverBaseUrl}/transcripts/${targetTicket.id}` : `${serverBaseUrl}/transcripts/${channel.id}`;
 
     // Send DM Receipt & 1-5 Star Feedback buttons to Ticket Author
