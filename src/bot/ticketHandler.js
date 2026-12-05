@@ -31,6 +31,11 @@ export async function handleTicketButtonInteraction(interaction, broadcastWs) {
   if (!customId.startsWith('ticket_create_') || !guild) return;
 
   try {
+    // Acknowledge immediately so Discord never hits the 3-second interaction timeout
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    }
+
     const panels = dbPanels.all();
     const panelKey = Object.keys(panels).find(k => 
       panels[k].buttons?.some(b => b.customId === customId)
@@ -38,7 +43,7 @@ export async function handleTicketButtonInteraction(interaction, broadcastWs) {
 
     const panel = panels[panelKey] || (customId.includes('support') ? panels['default-support-panel'] : panels['default-purchase-panel']) || Object.values(panels)[0];
     if (!panel) {
-      return interaction.reply({ content: '❌ Ticket panel configuration not found.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '❌ Ticket panel configuration not found.' });
     }
 
     // Check blocked roles immediately
@@ -48,7 +53,7 @@ export async function handleTicketButtonInteraction(interaction, broadcastWs) {
         return panel.blockedRoles.some(b => normalizeName(b) === rNorm || b === r.id);
       });
       if (hasBlockedRole) {
-        return interaction.reply({ content: '🚫 You are blocked from creating tickets.', flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: '🚫 You are blocked from creating tickets.' });
       }
     }
 
@@ -71,9 +76,8 @@ export async function handleTicketButtonInteraction(interaction, broadcastWs) {
       }
 
       if (existingChannel) {
-        return interaction.reply({
-          content: `❌ **Ticket Limit Reached**: You already have an open ticket in <#${existingOpenTicket.channelId}>!\n\nPlease resolve or close your existing ticket before opening a new one.`,
-          flags: MessageFlags.Ephemeral
+        return interaction.editReply({
+          content: `❌ **Ticket Limit Reached**: You already have an open ticket in <#${existingOpenTicket.channelId}>!\n\nPlease resolve or close your existing ticket before opening a new one.`
         });
       } else {
         dbTickets.updateTicket({
@@ -88,13 +92,13 @@ export async function handleTicketButtonInteraction(interaction, broadcastWs) {
     const categoryType = customId.replace('ticket_create_', '') || 'buy';
 
     // Directly create ticket without intake form
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     return await createTicketChannelAndPost({ interaction, panel, categoryType, broadcastWs });
   } catch (err) {
     console.error('[Ticket Button] Error processing:', err);
-    if (!interaction.replied && !interaction.deferred) {
-      return interaction.reply({ content: `❌ Error opening ticket: ${err.message}`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply({ content: `❌ Error opening ticket: ${err.message}` }).catch(() => {});
     }
+    return interaction.reply({ content: `❌ Error opening ticket: ${err.message}`, flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 }
 
@@ -108,10 +112,15 @@ export async function handleTicketSelectMenuInteraction(interaction, broadcastWs
   if (!customId.startsWith('ticket_select_menu_') || !guild) return;
 
   try {
+    // Acknowledge immediately so Discord never hits the 3-second interaction timeout
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    }
+
     const panelId = customId.replace('ticket_select_menu_', '');
     const panel = dbPanels.get(panelId) || Object.values(dbPanels.all())[0];
     if (!panel) {
-      return interaction.reply({ content: '❌ Ticket panel configuration not found.', flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: '❌ Ticket panel configuration not found.' });
     }
 
     // Check blocked roles immediately
@@ -121,7 +130,7 @@ export async function handleTicketSelectMenuInteraction(interaction, broadcastWs
         return panel.blockedRoles.some(b => normalizeName(b) === rNorm || b === r.id);
       });
       if (hasBlockedRole) {
-        return interaction.reply({ content: '🚫 You are blocked from creating tickets.', flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: '🚫 You are blocked from creating tickets.' });
       }
     }
 
@@ -144,9 +153,8 @@ export async function handleTicketSelectMenuInteraction(interaction, broadcastWs
       }
 
       if (existingChannel) {
-        return interaction.reply({
-          content: `❌ **Ticket Limit Reached**: You already have an open ticket in <#${existingOpenTicket.channelId}>!\n\nPlease resolve or close your existing ticket before opening a new one.`,
-          flags: MessageFlags.Ephemeral
+        return interaction.editReply({
+          content: `❌ **Ticket Limit Reached**: You already have an open ticket in <#${existingOpenTicket.channelId}>!\n\nPlease resolve or close your existing ticket before opening a new one.`
         });
       } else {
         dbTickets.updateTicket({
@@ -161,13 +169,13 @@ export async function handleTicketSelectMenuInteraction(interaction, broadcastWs
     const categoryType = selectedOption.replace('ticket_select_', '');
 
     // Directly create ticket without intake form
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     return await createTicketChannelAndPost({ interaction, panel, categoryType, broadcastWs });
   } catch (err) {
     console.error('[Ticket Select Menu] Error processing:', err);
-    if (!interaction.replied && !interaction.deferred) {
-      return interaction.reply({ content: `❌ Error opening ticket: ${err.message}`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply({ content: `❌ Error opening ticket: ${err.message}` }).catch(() => {});
     }
+    return interaction.reply({ content: `❌ Error opening ticket: ${err.message}`, flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 }
 
@@ -1023,27 +1031,31 @@ export async function handleTicketSlashCommand(interaction, broadcastWs) {
     const targetUser = options.getUser('target_user');
     if (!targetUser) return interaction.reply({ content: '❌ Target user not specified.', flags: MessageFlags.Ephemeral });
 
-    await channel.permissionOverwrites.edit(targetUser.id, {
-      ViewChannel: true,
-      SendMessages: true,
-      ReadMessageHistory: true,
-      AttachFiles: true
-    }).catch(err => {
-      return interaction.reply({ content: `❌ Failed to add user: ${err.message}`, flags: MessageFlags.Ephemeral });
-    });
-
-    return interaction.reply({ content: `✅ Added <@${targetUser.id}> to this ticket channel.` });
+    await interaction.deferReply();
+    try {
+      await channel.permissionOverwrites.edit(targetUser.id, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+        AttachFiles: true
+      });
+      return interaction.editReply({ content: `✅ Added <@${targetUser.id}> to this ticket channel.` });
+    } catch (err) {
+      return interaction.editReply({ content: `❌ Failed to add user: ${err.message}` });
+    }
   }
 
   if (subcommand === 'remove') {
     const targetUser = options.getUser('target_user');
     if (!targetUser) return interaction.reply({ content: '❌ Target user not specified.', flags: MessageFlags.Ephemeral });
 
-    await channel.permissionOverwrites.delete(targetUser.id).catch(err => {
-      return interaction.reply({ content: `❌ Failed to remove user: ${err.message}`, flags: MessageFlags.Ephemeral });
-    });
-
-    return interaction.reply({ content: `✅ Removed <@${targetUser.id}> from this ticket channel.` });
+    await interaction.deferReply();
+    try {
+      await channel.permissionOverwrites.delete(targetUser.id);
+      return interaction.editReply({ content: `✅ Removed <@${targetUser.id}> from this ticket channel.` });
+    } catch (err) {
+      return interaction.editReply({ content: `❌ Failed to remove user: ${err.message}` });
+    }
   }
 
   if (subcommand === 'rename') {
@@ -1051,16 +1063,17 @@ export async function handleTicketSlashCommand(interaction, broadcastWs) {
     if (!newName) return interaction.reply({ content: '❌ New name required.', flags: MessageFlags.Ephemeral });
 
     const safeName = newName.toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 32);
-    await channel.setName(safeName).catch(err => {
-      return interaction.reply({ content: `❌ Failed to rename channel: ${err.message}`, flags: MessageFlags.Ephemeral });
-    });
-
-    if (targetTicket) {
-      targetTicket.ticketName = safeName;
-      dbTickets.updateTicket(targetTicket);
+    await interaction.deferReply();
+    try {
+      await channel.setName(safeName);
+      if (targetTicket) {
+        targetTicket.ticketName = safeName;
+        dbTickets.updateTicket(targetTicket);
+      }
+      return interaction.editReply({ content: `✅ Channel renamed to \`${safeName}\`.` });
+    } catch (err) {
+      return interaction.editReply({ content: `❌ Failed to rename channel: ${err.message}` });
     }
-
-    return interaction.reply({ content: `✅ Channel renamed to \`${safeName}\`.` });
   }
 
   if (subcommand === 'claim') {

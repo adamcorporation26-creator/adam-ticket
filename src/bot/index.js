@@ -135,6 +135,11 @@ export async function initBot(broadcastWs) {
           await handleTicketControlButtons(interaction, wsBroadcastFn);
         } else if (interaction.customId.startsWith('ticket_rate_')) {
           await handleTicketRatingInteraction(interaction, wsBroadcastFn);
+        } else {
+          await interaction.reply({
+            content: '⚠️ This button action is no longer recognized. Please re-deploy the panel.',
+            flags: MessageFlags.Ephemeral
+          }).catch(() => {});
         }
       } else if (interaction.isStringSelectMenu()) {
         if (interaction.customId.startsWith('ticket_select_menu_')) {
@@ -200,19 +205,39 @@ export async function initBot(broadcastWs) {
     }
   });
 
-  try {
-    console.log('[Discord Bot] ⏳ Connecting to Discord Gateway via client.login()...');
-    const loginPromise = client.login(token);
-    const timeoutPromise = new Promise((_, reject) => 
-      setTimeout(() => reject(new Error('Gateway connection timed out after 25 seconds. Discord Gateway handshake took too long.')), 25000)
-    );
-    await Promise.race([loginPromise, timeoutPromise]);
-    console.log('[Discord Bot] 📡 client.login() connected! Gateway handshake completed.');
-    return client;
-  } catch (err) {
-    console.error('[Discord Bot] ❌ Login failed:', err.message);
-    return null;
-  }
+  const attemptLogin = async (attempt = 1) => {
+    let timer;
+    let loginPromise;
+    try {
+      console.log(`[Discord Bot] ⏳ Connecting to Discord Gateway via client.login() (attempt ${attempt})...`);
+      loginPromise = client.login(token);
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Gateway connection timed out after 30 seconds. Discord Gateway handshake took too long.')), 30000);
+      });
+      await Promise.race([loginPromise, timeoutPromise]);
+      clearTimeout(timer);
+      console.log('[Discord Bot] 📡 client.login() connected! Gateway handshake completed.');
+      return client;
+    } catch (err) {
+      clearTimeout(timer);
+      if (loginPromise) loginPromise.catch(() => {});
+      console.error(`[Discord Bot] ❌ Login failed (attempt ${attempt}):`, err.message);
+      // Do not retry on invalid token errors
+      if (err.code === 'TokenInvalid' || err.message?.includes('invalid token')) {
+        return null;
+      }
+      const delayMs = Math.min(30000, 5000 * attempt);
+      console.log(`[Discord Bot] 🔁 Retrying Discord Gateway connection in ${delayMs / 1000}s...`);
+      setTimeout(() => {
+        if (!client.isReady()) {
+          attemptLogin(attempt + 1).catch(() => {});
+        }
+      }, delayMs);
+      return null;
+    }
+  };
+
+  return await attemptLogin(1);
 }
 
 async function registerSlashCommands(client) {
@@ -251,7 +276,8 @@ async function registerSlashCommands(client) {
         )
     ].map(cmd => cmd.toJSON());
 
-    const token = process.env.DISCORD_TOKEN;
+    const rawToken = process.env.DISCORD_TOKEN;
+    const token = rawToken ? rawToken.trim().replace(/^["']|["']$/g, '') : '';
     const rest = new REST({ version: '10' }).setToken(token);
     const clientId = process.env.CLIENT_ID || client.user.id;
 
