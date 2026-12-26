@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { dbPanels, dbTickets, dbSettings, dbAuditLogs } from '../db/database.js';
-import { getBotClient, deployPanelEmbed } from '../bot/index.js';
+import { getBotClient, deployPanelEmbed, registerSlashCommands } from '../bot/index.js';
 import { generateDiscordHtmlTranscript } from '../bot/transcriptGenerator.js';
 import { UPI_CONFIG, getAllowedUpiRoleIds, getUpiEmbedColor, generateUpiQrPngBuffer } from '../bot/upiQr.js';
 import { getBinanceConfig, getPaypalConfig, DEFAULT_BINANCE_CONFIG, DEFAULT_PAYPAL_CONFIG } from '../bot/paymentMethods.js';
@@ -222,6 +222,21 @@ export function createServer(port = 3001) {
     }
 
     res.json({ success: true, profile: updated, applyResult });
+  });
+
+  // Re-register all slash commands (/panel, /ticket, /upi_qr, /binance, /paypal)
+  app.post('/api/bot/register-commands', requireAdminAuth, async (req, res) => {
+    const client = getBotClient();
+    if (!client || !client.isReady()) {
+      return res.status(503).json({ error: 'Discord bot is not connected yet.' });
+    }
+    const result = await registerSlashCommands(client);
+    dbAuditLogs.addAuditLog(
+      'COMMANDS_REGISTERED',
+      `Registered slash commands (${(result.commands || []).map(c => '/' + c).join(', ')}) in ${(result.registeredGuilds || []).length} guild(s)`,
+      req.adminUser || 'Dashboard Admin'
+    );
+    return res.json({ success: result.ok, result });
   });
 
   // Bot Status

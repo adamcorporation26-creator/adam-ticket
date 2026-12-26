@@ -140,6 +140,17 @@ export async function initBot(broadcastWs, attempt = 1) {
     }
   });
 
+  // Auto-apply commands + Vampyre Neon profile whenever the bot joins a server
+  client.on(Events.GuildCreate, async (guild) => {
+    try {
+      await registerSlashCommands(client);
+      await applyBotProfile(client);
+      console.log(`[Discord Bot] Joined guild "${guild.name}" (${guild.id}) — registered commands & applied profile.`);
+    } catch (e) {
+      console.warn(`[Discord Bot] GuildCreate setup warning:`, e.message);
+    }
+  });
+
   client.on('interactionCreate', async (interaction) => {
     try {
       if (interaction.isChatInputCommand()) {
@@ -285,7 +296,7 @@ export async function initBot(broadcastWs, attempt = 1) {
   }
 }
 
-async function registerSlashCommands(client) {
+export async function registerSlashCommands(client) {
   try {
     const commands = [
       new SlashCommandBuilder()
@@ -370,22 +381,39 @@ async function registerSlashCommands(client) {
     const token = rawToken ? rawToken.trim().replace(/^["']|["']$/g, '') : '';
     const rest = new REST({ version: '10' }).setToken(token);
     const clientId = process.env.CLIENT_ID || client.user.id;
+    const commandNames = commands.map(c => `/${c.name}`).join(', ');
 
-    if (process.env.GUILD_ID) {
-      await rest.put(
-        Routes.applicationGuildCommands(clientId, process.env.GUILD_ID),
-        { body: commands }
-      );
-      console.log('[Discord Bot] Registered guild slash commands (/panel, /ticket)');
+    const targetGuildIds = new Set(client.guilds.cache.map(g => g.id));
+    if (process.env.GUILD_ID) targetGuildIds.add(process.env.GUILD_ID);
+
+    const registeredGuilds = [];
+    const errors = [];
+
+    if (targetGuildIds.size > 0) {
+      for (const guildId of targetGuildIds) {
+        try {
+          await rest.put(
+            Routes.applicationGuildCommands(clientId, guildId),
+            { body: commands }
+          );
+          registeredGuilds.push(guildId);
+          console.log(`[Discord Bot] Registered guild slash commands (${commandNames}) in guild ${guildId}`);
+        } catch (gErr) {
+          errors.push(`Guild ${guildId}: ${gErr.message}`);
+          console.error(`[Discord Bot] Error registering commands in guild ${guildId}:`, gErr.message);
+        }
+      }
     } else {
       await rest.put(
         Routes.applicationCommands(clientId),
         { body: commands }
       );
-      console.log('[Discord Bot] Registered global slash commands (/panel, /ticket)');
+      console.log(`[Discord Bot] Registered global slash commands (${commandNames})`);
     }
+    return { ok: errors.length === 0, commands: commands.map(c => c.name), registeredGuilds, errors };
   } catch (err) {
     console.error('[Discord Bot] Error registering slash commands:', err.message);
+    return { ok: false, error: err.message };
   }
 }
 
