@@ -26,7 +26,7 @@ const PRESENCE_META = {
 
 export default function BotInfo() {
   const [profile, setProfile] = useState({
-    displayName: '𝐀𝐝𝐚𝐦 𝐂𝐨𝐫𝐩',
+    displayName: 'Adam Corp',
     rawName: 'Adam Corp',
     applyNickname: true,
     fontId: 10,
@@ -87,10 +87,10 @@ export default function BotInfo() {
   };
 
   const handleApplyVampyreFont = () => {
-    const source = profile.rawName || profile.displayName || 'Adam Corp';
+    const source = (profile.rawName || profile.displayName || 'Adam Corp').trim();
     setProfile((prev) => ({
       ...prev,
-      displayName: toBoldSerif(source.replace(/[\u{1D400}-\u{1D7FF}]/gu, '') || 'Adam Corp'),
+      displayName: source,
       fontId: 10,
       effectId: 3,
       colorHex: '#ff0000',

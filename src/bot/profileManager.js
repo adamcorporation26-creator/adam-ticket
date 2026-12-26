@@ -26,7 +26,7 @@ export const DISPLAY_NAME_EFFECTS = Object.freeze([
 ]);
 
 export const DEFAULT_BOT_PROFILE = Object.freeze({
-  displayName: '𝐀𝐝𝐚𝐦 𝐂𝐨𝐫𝐩',
+  displayName: 'Adam Corp',
   rawName: 'Adam Corp',
   applyNickname: true,
   fontId: 10,         // Sinistre / "Vampyre"
@@ -205,8 +205,8 @@ export async function applyBotProfile(client) {
     }
   }
 
-  // 3. Server Nickname (e.g. "𝐀𝐝𝐚𝐦 𝐂𝐨𝐫𝐩")
-  const displayName = String(profile.displayName || '').trim().slice(0, 32);
+  // 3. Server Nickname (plain ASCII so Discord's native Sinistre/Vampyre font renders properly!)
+  const displayName = String(profile.displayName || profile.rawName || '').trim().slice(0, 32);
   if (profile.applyNickname && displayName) {
     for (const guild of client.guilds.cache.values()) {
       try {
@@ -221,8 +221,8 @@ export async function applyBotProfile(client) {
     }
   }
 
-  // 4. Native Discord Display Name Font & Neon Effect (Sinistre/Vampyre + Neon Red)
-  const styleRes = await applyDisplayNameStyle(client, profile);
+    // 4. Native Discord Display Name Font & Neon Effect (Sinistre/Vampyre + Neon Red)
+    const styleRes = await applyDisplayNameStyle(client, profile);
   results.style = styleRes.ok;
   if (styleRes.warnings?.length) results.warnings.push(...styleRes.warnings);
 
