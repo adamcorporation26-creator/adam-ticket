@@ -86,7 +86,7 @@ export default function ServerManagement({
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0b0d] text-zinc-100 font-sans p-6 md:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="min-h-screen bg-transparent text-zinc-100 font-sans p-6 md:p-8 space-y-8 max-w-7xl mx-auto">
       {/* Top Navbar Header matching Reference Screenshot */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-zinc-800/80">
         <div className="flex items-center gap-3">

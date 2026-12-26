@@ -23,6 +23,9 @@ import {
   handleTicketSlashCommand,
   rearrangeGuildTickets 
 } from './ticketHandler.js';
+import { handleUpiQrCommand } from './upiQr.js';
+import { handleBinanceCommand, handlePaypalCommand } from './paymentMethods.js';
+import { applyBotProfile, startLiveStatusLoop } from './profileManager.js';
 
 dotenv.config();
 
@@ -125,6 +128,13 @@ export async function initBot(broadcastWs, attempt = 1) {
         } catch (e) {}
       }
       await registerSlashCommands(client);
+      const profileRes = await applyBotProfile(client);
+      if (profileRes.warnings?.length) {
+        console.warn('[Discord Bot] Profile apply warnings:', profileRes.warnings.join(' | '));
+      } else {
+        console.log(`[Discord Bot] ✨ Applied profile "${profileRes.statusText || 'live members'}" with Vampyre Neon style.`);
+      }
+      startLiveStatusLoop(client);
     } catch (readyErr) {
       console.error('[Discord Bot] Error during ready cache/command registration:', readyErr.message);
     }
@@ -162,6 +172,12 @@ export async function initBot(broadcastWs, attempt = 1) {
           }).catch(() => {});
         } else if (interaction.commandName === 'ticket') {
           await handleTicketSlashCommand(interaction, wsBroadcastFn);
+        } else if (interaction.commandName === 'upi_qr') {
+          await handleUpiQrCommand(interaction);
+        } else if (interaction.commandName === 'binance') {
+          await handleBinanceCommand(interaction);
+        } else if (interaction.commandName === 'paypal') {
+          await handlePaypalCommand(interaction);
         }
       } else if (interaction.isButton()) {
         if (interaction.customId.startsWith('ticket_create_')) {
@@ -302,6 +318,51 @@ async function registerSlashCommands(client) {
           sub.setName('rename')
             .setDescription('Rename this ticket channel')
             .addStringOption(opt => opt.setName('new_name').setDescription('New name for ticket channel').setRequired(true))
+        ),
+      new SlashCommandBuilder()
+        .setName('upi_qr')
+        .setDescription('Generate a UPI payment QR code for a specific amount')
+        .addNumberOption(opt =>
+          opt.setName('amount')
+            .setDescription('Amount in INR (₹) to be paid')
+            .setMinValue(0.01)
+            .setRequired(true)
+        )
+        .addStringOption(opt =>
+          opt.setName('note')
+            .setDescription('Optional payment note / order reference')
+            .setMaxLength(80)
+            .setRequired(false)
+        ),
+      new SlashCommandBuilder()
+        .setName('binance')
+        .setDescription('Send the Binance Pay payment embed')
+        .addStringOption(opt =>
+          opt.setName('amount')
+            .setDescription('Optional amount (e.g. 10 USDT)')
+            .setMaxLength(40)
+            .setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('note')
+            .setDescription('Optional payment note / order reference')
+            .setMaxLength(80)
+            .setRequired(false)
+        ),
+      new SlashCommandBuilder()
+        .setName('paypal')
+        .setDescription('Send the PayPal payment embed')
+        .addStringOption(opt =>
+          opt.setName('amount')
+            .setDescription('Optional amount (e.g. $10.00)')
+            .setMaxLength(40)
+            .setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('note')
+            .setDescription('Optional payment note / order reference')
+            .setMaxLength(80)
+            .setRequired(false)
         )
     ].map(cmd => cmd.toJSON());
 

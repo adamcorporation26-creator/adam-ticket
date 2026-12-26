@@ -1,18 +1,27 @@
-import React, { useState } from 'react';
-import { Bot, Key, Shield, Hash, Save, Check, Lock, UserCheck, ShieldAlert } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Bot, Key, Save, Check, Lock, UserCheck, Hash } from 'lucide-react';
 
 export default function Settings({ settings = {}, onSaveSettings }) {
-  const [token, setToken] = useState(process.env.DISCORD_TOKEN || '');
-  const [clientId, setClientId] = useState(process.env.CLIENT_ID || '1553095078460002454');
+  const [token, setToken] = useState('');
+  const [clientId, setClientId] = useState(settings.clientId || '1553095078460002454');
   const [ownerId, setOwnerId] = useState(settings.ownerId || '842417480521089054');
-  const [logChannel, setLogChannel] = useState(settings.logChannel || '#ticket-logs');
+  const [logChannel, setLogChannel] = useState(settings.logChannel || '');
   const [ownerOnly, setOwnerOnly] = useState(settings.ownerOnly !== false);
-  const [privateBot, setPrivateBot] = useState(true);
+  const [privateBot, setPrivateBot] = useState(settings.privateBot !== false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (settings.clientId !== undefined) setClientId(settings.clientId);
+    if (settings.ownerId !== undefined) setOwnerId(settings.ownerId);
+    if (settings.logChannel !== undefined) setLogChannel(settings.logChannel);
+    if (settings.ownerOnly !== undefined) setOwnerOnly(Boolean(settings.ownerOnly));
+    if (settings.privateBot !== undefined) setPrivateBot(Boolean(settings.privateBot));
+  }, [settings]);
 
   const handleSave = async () => {
     await onSaveSettings({
       ...settings,
+      clientId,
       ownerId,
       ownerOnly,
       privateBot,
@@ -24,138 +33,133 @@ export default function Settings({ settings = {}, onSaveSettings }) {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto font-sans">
-      <div className="space-y-1">
-        <h1 className="text-3xl font-black text-zinc-100 tracking-tight">Bot & Guild Settings</h1>
-        <p className="text-xs text-zinc-400 font-medium">Configure bot credentials, owner access restrictions, and private bot controls.</p>
+    <div className="p-6 lg:p-8 space-y-6 max-w-4xl mx-auto">
+      <div className="pb-5 border-b border-white/[0.08] space-y-1.5">
+        <span className="xa-eyebrow">Configuration</span>
+        <h1 className="text-[28px] font-display font-bold text-white leading-tight">Settings</h1>
+        <p className="text-[13px] text-zinc-400">Manage bot access restrictions, credentials, and global log IDs.</p>
       </div>
 
-      {/* Bot Ownership & Security Controls */}
-      <div className="bg-[#151518] border border-yellow-500/30 rounded-2xl p-6 space-y-5 shadow-xl relative overflow-hidden">
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+      {/* Security Controls */}
+      <div className="xa-card p-6 space-y-5">
+        <div className="flex items-center justify-between pb-4 border-b border-white/[0.06]">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-yellow-500/10 border border-yellow-500/30 rounded-xl text-yellow-400">
-              <Lock className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-lg bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-white">
+              <Lock className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-                <span>Bot Owner Access Control & Security</span>
-                <span className="text-[10px] bg-yellow-500/20 text-yellow-400 font-bold px-2 py-0.5 rounded border border-yellow-500/40">
-                  Strict Owner Lock
-                </span>
-              </h2>
-              <p className="text-[11px] text-zinc-400">Ensure this bot can only be managed, deployed, and controlled by your account.</p>
+              <h2 className="text-sm font-display font-bold text-white">Access Control</h2>
+              <p className="text-[11px] text-zinc-500">Restrict bot management and slash commands to the owner ID.</p>
             </div>
           </div>
+          <span className="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
+            Protected
+          </span>
         </div>
 
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
-              <UserCheck className="w-3.5 h-3.5 text-yellow-400" />
-              Bot Owner Discord User ID (OWNER_ID)
+            <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-zinc-500" />
+              Bot Owner User ID (OWNER_ID)
             </label>
             <input
               type="text"
+              inputMode="numeric"
               value={ownerId}
-              onChange={(e) => setOwnerId(e.target.value)}
-              placeholder="e.g. 842417480521089054"
-              className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-xl px-3.5 py-2.5 text-xs text-yellow-400 font-mono font-bold focus:outline-none focus:border-yellow-500 shadow-inner"
+              onChange={(e) => setOwnerId(e.target.value.replace(/[^\d]/g, ''))}
+              placeholder="Discord User ID"
+              className="w-full xa-input px-3.5 py-2.5 text-xs font-mono"
             />
-            <p className="text-[10px] text-zinc-400 font-medium">Only the Discord account matching this ID will have full management control over slash commands and panel deployments.</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-            {/* Private Bot Lock Option */}
-            <div className="bg-[#18181c] border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between">
-              <div className="space-y-0.5">
-                <div className="text-xs font-extrabold text-zinc-200">Private Bot Mode</div>
-                <p className="text-[10px] text-zinc-400 font-medium">Disable Public Bot in Developer Portal so others cannot invite it.</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              { title: 'Private Bot Mode', desc: 'Keep the bot unlisted in Discord.', checked: privateBot, onChange: setPrivateBot },
+              { title: 'Owner-Only Commands', desc: 'Restrict admin slash commands.', checked: ownerOnly, onChange: setOwnerOnly },
+            ].map((opt) => (
+              <div
+                key={opt.title}
+                onClick={() => opt.onChange(!opt.checked)}
+                className="bg-white/[0.02] border border-white/[0.08] hover:border-white/20 rounded-xl p-4 flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <div className="space-y-0.5 pr-3">
+                  <div className="text-xs font-semibold text-white">{opt.title}</div>
+                  <p className="text-[11px] text-zinc-500">{opt.desc}</p>
+                </div>
+                <div className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                  opt.checked ? 'bg-white justify-end' : 'bg-white/15 justify-start'
+                }`}>
+                  <div className={`w-4 h-4 rounded-full shadow ${opt.checked ? 'bg-black' : 'bg-zinc-400'}`} />
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={privateBot}
-                onChange={(e) => setPrivateBot(e.target.checked)}
-                className="w-4 h-4 rounded border-zinc-700 text-yellow-500 focus:ring-0 bg-zinc-800 cursor-pointer"
-              />
-            </div>
-
-            {/* Owner Only Restriction */}
-            <div className="bg-[#18181c] border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between">
-              <div className="space-y-0.5">
-                <div className="text-xs font-extrabold text-zinc-200">Lock Command Control</div>
-                <p className="text-[10px] text-zinc-400 font-medium">Restricts bot slash commands strictly to the Bot Owner.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={ownerOnly}
-                onChange={(e) => setOwnerOnly(e.target.checked)}
-                className="w-4 h-4 rounded border-zinc-700 text-yellow-500 focus:ring-0 bg-zinc-800 cursor-pointer"
-              />
-            </div>
+            ))}
           </div>
         </div>
       </div>
 
-      <div className="bg-[#151518] border border-zinc-800/80 rounded-2xl p-6 space-y-6 shadow-xl">
-        <div className="flex items-center gap-3 border-b border-zinc-800 pb-4">
-          <div className="p-2.5 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-yellow-400">
-            <Bot className="w-5 h-5" />
+      {/* Credentials */}
+      <div className="xa-card p-6 space-y-5">
+        <div className="flex items-center gap-3 pb-4 border-b border-white/[0.06]">
+          <div className="w-9 h-9 rounded-lg bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-white">
+            <Bot className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-sm font-extrabold text-zinc-100">Discord Bot Credentials</h2>
-            <p className="text-[11px] text-zinc-400">These credentials link your localhost web dashboard to your Discord bot.</p>
+            <h2 className="text-sm font-display font-bold text-white">Bot Credentials</h2>
+            <p className="text-[11px] text-zinc-500">Environment-backed tokens and global log routing.</p>
           </div>
         </div>
 
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
-              <Key className="w-3.5 h-3.5 text-zinc-400" />
+            <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+              <Key className="w-3.5 h-3.5 text-zinc-500" />
               Bot Token (DISCORD_TOKEN)
             </label>
             <input
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="Paste your Discord Bot Token here..."
-              className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-yellow-500"
+              placeholder="Configured via .env file"
+              className="w-full xa-input px-3.5 py-2.5 text-xs font-mono"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-zinc-300">Client Application ID</label>
+              <label className="text-xs font-medium text-zinc-300">Client Application ID</label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                placeholder="1553095078460002454"
-                className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-yellow-500"
+                onChange={(e) => setClientId(e.target.value.replace(/[^\d]/g, ''))}
+                placeholder="Application ID"
+                className="w-full xa-input px-3.5 py-2.5 text-xs font-mono"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-zinc-300">Global Log Channel</label>
-              <input
-                type="text"
-                value={logChannel}
-                onChange={(e) => setLogChannel(e.target.value)}
-                placeholder="#ticket-logs"
-                className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-xl px-3.5 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-yellow-500"
-              />
+              <label className="text-xs font-medium text-zinc-300">Global Log Channel ID</label>
+              <div className="relative">
+                <Hash className="w-3.5 h-3.5 text-zinc-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={logChannel}
+                  onChange={(e) => setLogChannel(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="Enter Log Channel ID"
+                  className="w-full xa-input pl-8 pr-3.5 py-2.5 text-xs font-mono"
+                />
+              </div>
             </div>
           </div>
         </div>
       </div>
 
       <div className="flex justify-end">
-        <button
-          onClick={handleSave}
-          className="px-6 py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-extrabold text-xs rounded-xl shadow-lg transition-all flex items-center gap-2 cursor-pointer"
-        >
-          {saved ? <Check className="w-4 h-4 stroke-[3]" /> : <Save className="w-4 h-4" />}
-          <span>{saved ? 'Saved & Locked Successfully!' : 'Save Owner Settings'}</span>
+        <button onClick={handleSave} className="xa-btn-primary px-6 py-2.5 text-xs">
+          {saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+          <span>{saved ? 'Saved Successfully' : 'Save Settings'}</span>
         </button>
       </div>
     </div>

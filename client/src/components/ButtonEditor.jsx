@@ -1,27 +1,24 @@
 import React, { useState } from 'react';
-import { 
-  ArrowLeft, 
-  Settings, 
-  MessageSquare, 
-  Sliders, 
-  RotateCcw, 
-  Trash2, 
-  Smile, 
-  X, 
-  Plus, 
-  HelpCircle,
+import {
+  ArrowLeft,
+  Settings,
+  MessageSquare,
+  Sliders,
+  RotateCcw,
+  Trash2,
+  Smile,
+  X,
   Check
 } from 'lucide-react';
 
 export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emojis = [] }) {
-  const [activeTab, setActiveTab] = useState('general'); // 'general' | 'messages' | 'advanced'
-  const [showColorPicker, setShowColorPicker] = useState(false);
+  const [activeTab, setActiveTab] = useState('general');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [emojiTab, setEmojiTab] = useState('server'); // 'server' | 'unicode'
+  const [emojiTab, setEmojiTab] = useState('server');
 
   if (!button) {
     return (
-      <div className="bg-[#151518] border border-zinc-800 rounded-xl p-6 text-center text-zinc-400 text-xs">
+      <div className="xa-card p-6 text-center text-zinc-500 text-xs">
         No button selected for editing.
       </div>
     );
@@ -45,172 +42,121 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
     });
   };
 
-  // Button style color presets matching Discord UI
   const colorStyles = [
-    { name: 'Primary (Blurple)', value: 'Primary', hex: '#5865F2', bg: 'bg-[#5865F2]' },
-    { name: 'Secondary (Grey)', value: 'Secondary', hex: '#4E5058', bg: 'bg-[#4E5058]' },
-    { name: 'Success (Green)', value: 'Success', hex: '#248046', bg: 'bg-[#248046]' },
-    { name: 'Danger (Red)', value: 'Danger', hex: '#DA373C', bg: 'bg-[#DA373C]' },
+    { name: 'Primary', value: 'Primary', hex: '#5865F2' },
+    { name: 'Secondary', value: 'Secondary', hex: '#4E5058' },
+    { name: 'Success', value: 'Success', hex: '#248046' },
+    { name: 'Danger', value: 'Danger', hex: '#DA373C' },
   ];
 
-  const currentColorObj = colorStyles.find(c => c.value === (button.style || 'Primary')) || colorStyles[0];
-
-
   return (
-    <div className="bg-[#151518] border border-zinc-800/80 rounded-xl p-5 space-y-5 shadow-2xl">
-      {/* Header: Edit: {Button Label} + Back button */}
-      <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+    <div className="xa-card p-5 space-y-5">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-white/[0.06] pb-3.5">
         <div>
-          <h2 className="text-base font-extrabold text-zinc-100 flex items-center gap-2">
-            <span>Edit: {button.label || 'Button'}</span>
+          <span className="xa-eyebrow mb-1">Component</span>
+          <h2 className="text-base font-display font-bold text-white">
+            Edit: {button.label || 'Button'}
           </h2>
         </div>
         <button
           onClick={onBack}
-          className="p-1.5 rounded-lg bg-[#18181c] border border-zinc-700/80 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-all cursor-pointer"
+          className="xa-btn p-2 rounded-lg"
           title="Back to Embed Editor"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Sub-tabs: General | Messages | Advanced */}
-      <div className="flex items-center gap-1 bg-[#18181c] p-1 rounded-xl border border-zinc-800/80 text-xs font-semibold">
-        <button
-          onClick={() => setActiveTab('general')}
-          className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'general'
-              ? 'bg-zinc-800 text-zinc-100 font-bold border border-zinc-700/60 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Settings className="w-3.5 h-3.5" /> General
-        </button>
-        <button
-          onClick={() => setActiveTab('messages')}
-          className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'messages'
-              ? 'bg-zinc-800 text-zinc-100 font-bold border border-zinc-700/60 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" /> Messages
-        </button>
-        <button
-          onClick={() => setActiveTab('advanced')}
-          className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'advanced'
-              ? 'bg-zinc-800 text-zinc-100 font-bold border border-zinc-700/60 shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Sliders className="w-3.5 h-3.5" /> Advanced
-        </button>
+      {/* Tabs */}
+      <div className="flex items-center gap-1 bg-white/[0.03] p-1 rounded-[10px] border border-white/[0.08] text-xs">
+        {[
+          { id: 'general', label: 'General', icon: Settings },
+          { id: 'messages', label: 'Messages', icon: MessageSquare },
+          { id: 'advanced', label: 'Advanced', icon: Sliders },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer font-medium ${
+              activeTab === id
+                ? 'bg-white text-black'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        ))}
       </div>
 
-      {/* GENERAL TAB */}
+      {/* GENERAL */}
       {activeTab === 'general' && (
         <div className="space-y-5">
-          {/* Color */}
-          <div className="space-y-2">
+          {/* Style */}
+          <div className="space-y-2.5">
             <div>
-              <h3 className="text-xs font-bold text-zinc-200">Color</h3>
-              <p className="text-[11px] text-zinc-400">The visual style of this button.</p>
+              <h3 className="text-xs font-semibold text-white">Discord Button Style</h3>
+              <p className="text-[11px] text-zinc-500">Choose the visual color style shown in Discord.</p>
             </div>
-
-            <div className="flex items-center gap-3 pt-1">
-              <div 
-                className={`w-7 h-7 rounded-full shadow-md ${currentColorObj.bg} border-2 border-zinc-600/50 flex items-center justify-center text-white text-xs font-bold`}
-              >
-                ✓
-              </div>
-
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowColorPicker(prev => !prev)}
-                  className="px-3 py-1.5 rounded-lg bg-[#1c1c20] border border-zinc-700/80 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Settings className="w-3 h-3 text-zinc-400" />
-                  <span>Change Color ({currentColorObj.name.split(' ')[0]})</span>
-                </button>
-
-                {showColorPicker && (
-                  <div className="absolute left-0 top-9 z-30 w-56 bg-[#18181c] border border-zinc-700 rounded-xl shadow-2xl p-2 space-y-1">
-                    <div className="text-[10px] font-bold text-zinc-400 px-2 py-1 uppercase tracking-wider">Select Style</div>
-                    {colorStyles.map((c) => (
-                      <button
-                        key={c.value}
-                        type="button"
-                        onClick={() => {
-                          updateField('style', c.value);
-                          setShowColorPicker(false);
-                        }}
-                        className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs font-medium cursor-pointer transition-all ${
-                          (button.style || 'Primary') === c.value
-                            ? 'bg-zinc-800 text-white font-bold border border-zinc-700'
-                            : 'text-zinc-300 hover:bg-zinc-800/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`w-3.5 h-3.5 rounded-full ${c.bg}`}></span>
-                          <span>{c.name}</span>
-                        </div>
-                        {(button.style || 'Primary') === c.value && <Check className="w-3.5 h-3.5 text-yellow-400" />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {colorStyles.map((c) => {
+                const active = (button.style || 'Danger') === c.value;
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => updateField('style', c.value)}
+                    className={`px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      active
+                        ? 'bg-white/[0.1] border-white/40 text-white'
+                        : 'bg-white/[0.02] border-white/[0.08] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.hex }} />
+                    <span>{c.name}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Actions: Reset & Delete */}
-          <div className="space-y-2 pt-3 border-t border-zinc-800/80">
-            <div>
-              <h3 className="text-xs font-bold text-zinc-200">Actions</h3>
-              <p className="text-[11px] text-zinc-400">Reset or delete this button.</p>
+          {/* Label */}
+          <div className="space-y-2 pt-4 border-t border-white/[0.06]">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-white">Button Label</label>
+              <span className="text-[10px] font-mono text-zinc-500">{(button.label || '').length}/80</span>
             </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleReset}
-                className="px-3 py-1.5 bg-[#1c1c20] hover:bg-zinc-800 border border-zinc-700 text-zinc-300 font-semibold text-xs rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Reset
-              </button>
-              <button
-                type="button"
-                onClick={() => onDelete(button.id)}
-                className="px-3 py-1.5 bg-red-950/40 hover:bg-red-900/60 border border-red-800/80 text-red-400 hover:text-red-300 font-semibold text-xs rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Delete
-              </button>
-            </div>
+            <input
+              type="text"
+              maxLength={80}
+              value={button.label || ''}
+              onChange={(e) => updateField('label', e.target.value)}
+              placeholder="Buy"
+              className="w-full xa-input px-3 py-2 text-xs"
+            />
           </div>
 
-          {/* Button Emoji */}
-          <div className="space-y-2 pt-3 border-t border-zinc-800/80 relative">
+          {/* Emoji */}
+          <div className="space-y-2.5 pt-4 border-t border-white/[0.06] relative">
             <div>
-              <h3 className="text-xs font-bold text-zinc-200">Button Emoji</h3>
-              <p className="text-[11px] text-zinc-400">An optional emoji for this button.</p>
+              <h3 className="text-xs font-semibold text-white">Button Emoji</h3>
+              <p className="text-[11px] text-zinc-500">Optional Unicode or custom server emoji.</p>
             </div>
 
-            <div className="flex items-center gap-3 pt-1">
-              <div className="w-8 h-8 rounded-lg bg-[#1c1c20] border border-zinc-700 flex items-center justify-center text-base overflow-hidden">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-white/[0.04] border border-white/[0.1] flex items-center justify-center text-base overflow-hidden">
                 {(() => {
-                  if (!button.emoji) return '🛒';
+                  if (!button.emoji) return '—';
                   const match = button.emoji.match(/<(a)?:([^:]+):(\d+)>/);
                   if (match) {
                     const isAnim = Boolean(match[1]);
                     const name = match[2];
                     const id = match[3];
                     return (
-                      <img 
-                        src={`https://cdn.discordapp.com/emojis/${id}.${isAnim ? 'gif' : 'png'}`} 
-                        alt={name} 
-                        className="w-5 h-5 object-contain" 
+                      <img
+                        src={`https://cdn.discordapp.com/emojis/${id}.${isAnim ? 'gif' : 'png'}`}
+                        alt={name}
+                        className="w-5 h-5 object-contain"
                         referrerPolicy="no-referrer"
                       />
                     );
@@ -219,50 +165,48 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
                 })()}
               </div>
 
-              <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker(prev => !prev)}
+                className="xa-btn px-3 py-2 text-xs"
+              >
+                <Smile className="w-3.5 h-3.5 text-zinc-400" />
+                Change Emoji
+              </button>
+              {button.emoji && (
                 <button
                   type="button"
-                  onClick={() => setShowEmojiPicker(prev => !prev)}
-                  className="px-3 py-1.5 bg-[#1c1c20] hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => updateField('emoji', '')}
+                  className="text-xs text-rose-400 hover:text-rose-300 font-medium cursor-pointer px-2"
                 >
-                  <Smile className="w-3.5 h-3.5 text-zinc-400" /> Change Emoji
+                  Remove
                 </button>
-                {button.emoji && (
-                  <button
-                    type="button"
-                    onClick={() => updateField('emoji', '')}
-                    className="text-xs text-red-400 hover:text-red-300 font-medium cursor-pointer"
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
+              )}
             </div>
 
-            {/* Popover Emoji Picker */}
             {showEmojiPicker && (
-              <div className="absolute left-0 top-16 z-30 w-72 bg-[#18181c] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2">
-                <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-                  <div className="flex items-center gap-1 text-[11px] font-bold">
+              <div className="absolute left-0 top-20 z-30 w-72 bg-[#0d0d10]/98 backdrop-blur-xl border border-white/[0.14] rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.8)] p-3 space-y-2">
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+                  <div className="flex items-center gap-1 text-[11px] font-medium">
                     <button
                       type="button"
                       onClick={() => setEmojiTab('server')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer ${emojiTab === 'server' ? 'bg-yellow-500/20 text-yellow-400' : 'text-zinc-400 hover:text-zinc-200'}`}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${emojiTab === 'server' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'}`}
                     >
                       Server ({emojis.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setEmojiTab('unicode')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer ${emojiTab === 'unicode' ? 'bg-yellow-500/20 text-yellow-400' : 'text-zinc-400 hover:text-zinc-200'}`}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${emojiTab === 'unicode' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'}`}
                     >
-                      Emojis
+                      Unicode
                     </button>
                   </div>
-                  <button 
-                    type="button" 
-                    onClick={() => setShowEmojiPicker(false)} 
-                    className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker(false)}
+                    className="text-zinc-500 hover:text-white cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -280,14 +224,14 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
                             setShowEmojiPicker(false);
                           }}
                           title={`:${emoji.name}:`}
-                          className="p-1.5 rounded-lg bg-[#222228] hover:bg-yellow-500/20 hover:border-yellow-500/40 border border-zinc-700/60 flex items-center justify-center transition-all cursor-pointer"
+                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.06] flex items-center justify-center transition-all cursor-pointer"
                         >
                           <img src={emoji.url} alt={emoji.name} className="w-5 h-5 object-contain" />
                         </button>
                       ))
                     ) : (
                       <div className="col-span-6 py-4 text-center text-[11px] text-zinc-500">
-                        No custom server emojis found.
+                        No custom server emojis loaded.
                       </div>
                     )}
                   </div>
@@ -296,9 +240,9 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
                 {emojiTab === 'unicode' && (
                   <div className="max-h-48 overflow-y-auto grid grid-cols-7 gap-1 pt-1 text-base">
                     {[
-                      '🛒', '👑', '🔥', '⚡', '🎟️', '🔒', '📦', 
-                      '💬', '🚀', '💰', '📌', '✅', '❌', '⭐', 
-                      '💎', '🎯', '📣', '🔔', '🎉', '🎁', '🏆', 
+                      '🛒', '👑', '🔥', '⚡', '🎟️', '🔒', '📦',
+                      '💬', '🚀', '💰', '📌', '✅', '❌', '⭐',
+                      '💎', '🎯', '📣', '🔔', '🎉', '🎁', '🏆',
                       '💼', '🛡️', '⚙️', '🌐', '📊', '🙋‍♂️', '🤝'
                     ].map((em, idx) => (
                       <button
@@ -308,7 +252,7 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
                           updateField('emoji', em);
                           setShowEmojiPicker(false);
                         }}
-                        className="p-1 rounded-md hover:bg-zinc-700 flex items-center justify-center transition-all cursor-pointer"
+                        className="p-1 rounded-md hover:bg-white/[0.1] flex items-center justify-center cursor-pointer"
                       >
                         {em}
                       </button>
@@ -319,69 +263,52 @@ export default function ButtonEditor({ button, onUpdate, onDelete, onBack, emoji
             )}
           </div>
 
-          {/* Button Text */}
-          <div className="space-y-2 pt-3 border-t border-zinc-800/80">
-            <div>
-              <h3 className="text-xs font-bold text-zinc-200">Button Text</h3>
-              <p className="text-[11px] text-zinc-400">The clickable label on this button.</p>
-            </div>
-
-            <div className="space-y-1">
-              <input
-                type="text"
-                maxLength={80}
-                value={button.label || ''}
-                onChange={(e) => updateField('label', e.target.value)}
-                placeholder="Buy"
-                className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-yellow-500 font-medium"
-              />
-              <div className="flex justify-end text-[10px] text-zinc-500 font-mono">
-                {(button.label || '').length}/80
-              </div>
-            </div>
+          {/* Actions */}
+          <div className="flex items-center gap-2 pt-4 border-t border-white/[0.06]">
+            <button type="button" onClick={handleReset} className="xa-btn px-3 py-1.5 text-xs">
+              <RotateCcw className="w-3.5 h-3.5 text-zinc-400" /> Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(button.id)}
+              className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete
+            </button>
           </div>
-
         </div>
       )}
 
-      {/* MESSAGES TAB */}
+      {/* MESSAGES */}
       {activeTab === 'messages' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
-            <h3 className="text-xs font-bold text-zinc-200">Custom Ticket Welcome Message</h3>
-            <p className="text-[11px] text-zinc-400">Override default welcome message specifically for tickets opened via this button.</p>
+            <h3 className="text-xs font-semibold text-white">Custom Welcome Message</h3>
+            <p className="text-[11px] text-zinc-500">Override the panel greeting for tickets created with this button.</p>
           </div>
-
-          <div className="space-y-2">
-            <label className="text-[11px] font-semibold text-zinc-400">Welcome Message Text</label>
-            <textarea
-              rows={4}
-              value={button.welcomeMessage?.content || ''}
-              onChange={(e) => updateField('welcomeMessage', { ...button.welcomeMessage, content: e.target.value })}
-              placeholder="Leave blank to use default panel welcome message..."
-              className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-lg p-3 text-xs text-zinc-200 font-mono leading-relaxed focus:outline-none focus:border-yellow-500"
-            ></textarea>
-          </div>
+          <textarea
+            rows={4}
+            value={button.welcomeMessage?.content || ''}
+            onChange={(e) => updateField('welcomeMessage', { ...button.welcomeMessage, content: e.target.value })}
+            placeholder="Leave blank to use default panel welcome message..."
+            className="w-full xa-input p-3 text-xs font-mono leading-relaxed"
+          />
         </div>
       )}
 
-      {/* ADVANCED TAB */}
+      {/* ADVANCED */}
       {activeTab === 'advanced' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
-            <h3 className="text-xs font-bold text-zinc-200">Button Identifier</h3>
-            <p className="text-[11px] text-zinc-400">Unique Discord Custom ID for this button component.</p>
+            <h3 className="text-xs font-semibold text-white">Button Custom ID</h3>
+            <p className="text-[11px] text-zinc-500">Unique Discord interaction identifier for this component.</p>
           </div>
-
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-zinc-400">Custom ID</label>
-            <input
-              type="text"
-              value={button.customId || `ticket_create_${button.id}`}
-              onChange={(e) => updateField('customId', e.target.value)}
-              className="w-full bg-[#1c1c20] border border-zinc-700/80 rounded-lg px-3 py-1.5 text-xs text-yellow-400 font-mono focus:outline-none focus:border-yellow-500"
-            />
-          </div>
+          <input
+            type="text"
+            value={button.customId || `ticket_create_${button.id}`}
+            onChange={(e) => updateField('customId', e.target.value)}
+            className="w-full xa-input px-3 py-2 text-xs font-mono text-zinc-200"
+          />
         </div>
       )}
     </div>

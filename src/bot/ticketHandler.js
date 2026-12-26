@@ -15,6 +15,64 @@ import {
 import { dbPanels, dbTickets, dbSettings, dbAuditLogs } from '../db/database.js';
 import { generateDiscordHtmlTranscript } from './transcriptGenerator.js';
 
+export const DEFAULT_CLOSE_DM_CONFIG = Object.freeze({
+  enabled: true,
+  includeTranscript: true,
+  includeRatingButtons: true,
+  showTimestamp: true,
+  embedTitle: 'How was your experience?',
+  embedColor: '#e11d48',
+  descriptionTemplate:
+    "Your **{topic}** ticket `{channelName}` was closed.\n\n" +
+    "🌐 **Transcript**: [Click here to view your transcript online]({transcriptUrl})\n\n" +
+    "⭐ Tap **1–5** below to rate your experience.\n" +
+    "⭐ **1–3 stars**: we'll ask for a short reason so we can improve.\n" +
+    "⭐ **4–5 stars**: thank you — your rating is logged for the team.",
+  footerText: '{guildName} • Your feedback helps us improve',
+  ratingButtons: [
+    { rating: 1, label: '1', style: 'Secondary' },
+    { rating: 2, label: '2', style: 'Secondary' },
+    { rating: 3, label: '3', style: 'Secondary' },
+    { rating: 4, label: '⭐ 4', style: 'Primary' },
+    { rating: 5, label: '⭐ 5', style: 'Success' },
+  ],
+  modalTitle: 'Feedback Reason',
+  modalLabel: 'Why did you give this rating?',
+  modalPlaceholder: "Share a short reason so we can improve...",
+  thankYouMessage: '• **Thank you.** We appreciate your rating.',
+  feedbackLogChannelId: '',
+});
+
+const BUTTON_STYLE_MAP = {
+  Primary: ButtonStyle.Primary,
+  Secondary: ButtonStyle.Secondary,
+  Success: ButtonStyle.Success,
+  Danger: ButtonStyle.Danger,
+};
+
+export function getCloseDmConfig() {
+  const saved = dbSettings.get('closeDmConfig', {}) || {};
+  const mergedButtons = Array.isArray(saved.ratingButtons) && saved.ratingButtons.length === 5
+    ? saved.ratingButtons.map((b, i) => ({
+        rating: i + 1,
+        label: String(b?.label || DEFAULT_CLOSE_DM_CONFIG.ratingButtons[i].label).slice(0, 20),
+        style: BUTTON_STYLE_MAP[b?.style] ? b.style : DEFAULT_CLOSE_DM_CONFIG.ratingButtons[i].style,
+      }))
+    : DEFAULT_CLOSE_DM_CONFIG.ratingButtons.map((b) => ({ ...b }));
+
+  return {
+    ...DEFAULT_CLOSE_DM_CONFIG,
+    ...saved,
+    enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
+    includeTranscript: saved.includeTranscript !== undefined ? Boolean(saved.includeTranscript) : true,
+    includeRatingButtons: saved.includeRatingButtons !== undefined ? Boolean(saved.includeRatingButtons) : true,
+    showTimestamp: saved.showTimestamp !== undefined ? Boolean(saved.showTimestamp) : true,
+    embedColor: /^#[0-9a-f]{6}$/i.test(saved.embedColor || '') ? saved.embedColor.toLowerCase() : DEFAULT_CLOSE_DM_CONFIG.embedColor,
+    feedbackLogChannelId: String(saved.feedbackLogChannelId || '').replace(/[^\d]/g, ''),
+    ratingButtons: mergedButtons,
+  };
+}
+
 export function normalizeName(str) {
   if (!str) return '';
   return str.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -212,6 +270,7 @@ export async function createTicketChannelAndPost({ interaction, panel, categoryT
     const ticketNumber = maxTicketNum + 1;
 
     let ticketChannel;
+    let categoryChannel = null;
 
     if (panel.channelType === 'thread') {
       ticketChannel = await interaction.channel.threads.create({
@@ -222,7 +281,7 @@ export async function createTicketChannelAndPost({ interaction, panel, categoryT
       await ticketChannel.members.add(user.id);
     } else {
       const targetCategoryNorm = normalizeName(panel.category || 'tickets');
-      let categoryChannel = guild.channels.cache.find(c => 
+      categoryChannel = guild.channels.cache.find(c => 
         c.type === ChannelType.GuildCategory && (
           c.id === panel.category || 
           normalizeName(c.name) === targetCategoryNorm ||
@@ -245,7 +304,7 @@ export async function createTicketChannelAndPost({ interaction, panel, categoryT
         } catch (e) {}
       }
 
-      if (!categoryChannel && panel.category) {
+      if (!categoryChannel && panel.category && !/^\d{15,22}$/.test(panel.category)) {
         try {
           categoryChannel = await guild.channels.create({
             name: panel.category,
@@ -319,16 +378,17 @@ export async function createTicketChannelAndPost({ interaction, panel, categoryT
     }
 
     const rolePingsText = pingMentions.length > 0 ? pingMentions.join(' ') : '@Founder @Staff @Manager';
-    const categoryName = panel.category || 'Purchase';
+    const isSupport = categoryType.toLowerCase().includes('support') || (panel.id && panel.id.toLowerCase().includes('support'));
+    const categoryName = categoryChannel?.name ||
+      (panel.category && !/^\d{15,22}$/.test(panel.category) ? panel.category : (isSupport ? 'Support' : 'Purchase'));
 
     const thumbnailUrl = panel.embed?.thumbnailUrl && panel.embed.thumbnailUrl.trim() !== ''
       ? panel.embed.thumbnailUrl.trim()
       : (guild.iconURL({ extension: 'gif' }) || guild.iconURL({ extension: 'png' }) || undefined);
 
-    const isSupport = categoryType.toLowerCase().includes('support') || (panel.id && panel.id.toLowerCase().includes('support'));
     const isBilling = categoryType.toLowerCase().includes('bill') || categoryType.toLowerCase().includes('invoice');
 
-    const embedDescription = isSupport
+    const defaultEmbedDescription = isSupport
       ? `<@${user.id}>\n\n` +
         `**Thank you for reaching out to ADAM CORPORATION.**\n` +
         `This is your **private support channel**. Staff who were pinged will assist you shortly.\n\n` +
@@ -360,44 +420,63 @@ export async function createTicketChannelAndPost({ interaction, panel, categoryT
         `🔸 Keep the thread focused — avoid unnecessary pings.\n` +
         `🔸 Serious buyers only; abuse may lead to **restriction**.`;
 
+    const customWelcome = panel.welcomeMessage?.content?.trim();
+    const embedDescription = customWelcome
+      ? customWelcome
+          .replace(/\{USER\}/gi, `<@${user.id}>`)
+          .replace(/\{GUILD_NAME\}/gi, guild.name || 'ADAM CORPORATION')
+          .replace(/\{CATEGORY\}/gi, categoryName)
+      : defaultEmbedDescription;
+
     const welcomeEmbed = new EmbedBuilder()
       .setAuthor({ 
-        name: `ADAM CORPORATION • ${categoryName} ticket`, 
+        name: panel.welcomeMessage?.embedTitle || `ADAM CORPORATION • ${categoryName} ticket`, 
         iconURL: panel.embed?.authorIconUrl || guild.iconURL({ extension: 'png' }) || undefined 
       })
       .setDescription(embedDescription)
-      .setColor(panel.embed?.color || '#eab308');
+      .setColor(panel.welcomeMessage?.color || panel.embed?.color || '#e11d48');
 
     if (thumbnailUrl) {
       welcomeEmbed.setThumbnail(thumbnailUrl);
     }
 
-    const controlRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`ticket_claim_${ticketChannel.id}`)
-        .setLabel('Claim ticket')
-        .setStyle(ButtonStyle.Primary)
-        .setEmoji('🙋‍♂️'),
-      new ButtonBuilder()
-        .setCustomId(`ticket_close_${ticketChannel.id}`)
-        .setLabel('Close ticket')
-        .setStyle(ButtonStyle.Danger)
-        .setEmoji('🔒')
-    );
+    // Build welcome message action buttons according to separate on/off toggles
+    const controlButtons = [];
+    if (panel.showClaimButton !== false) {
+      controlButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`ticket_claim_${ticketChannel.id}`)
+          .setLabel('Claim Ticket')
+          .setStyle(ButtonStyle.Success)
+      );
+    }
+    if (panel.showCloseButton !== false) {
+      controlButtons.push(
+        new ButtonBuilder()
+          .setCustomId(`ticket_close_${ticketChannel.id}`)
+          .setLabel('Close Ticket')
+          .setStyle(ButtonStyle.Danger)
+      );
+    }
 
-    // Send role pings + embed + buttons
-    await ticketChannel.send({
+    const welcomePayload = {
       content: rolePingsText,
       embeds: [welcomeEmbed],
-      components: [controlRow]
-    });
+    };
+    if (controlButtons.length > 0) {
+      welcomePayload.components = [new ActionRowBuilder().addComponents(...controlButtons)];
+    }
+
+    // Send role pings + embed + optional buttons
+    await ticketChannel.send(welcomePayload);
 
     // Prompt message below
-    const promptMessage = isSupport
+    const defaultPrompt = isSupport
       ? '**How can we help you?** Reply here with extra details or screenshots and staff will assist you shortly.'
       : isBilling
       ? '**Billing support is ready.** Staff will verify your transaction details shortly.'
       : '**What would you like to purchase?** Reply here with any special instructions for staff.';
+    const promptMessage = panel.welcomeMessage?.promptMessage?.trim() || defaultPrompt;
     await ticketChannel.send({ content: promptMessage });
 
     // Save ticket to DB
@@ -505,13 +584,16 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
     const supportRolesList = panel?.supportRoles || ['Founder', 'Staff', 'Manager'];
 
     const isAuthor = targetTicket && targetTicket.authorId === user.id;
+    const authorCanClose = panel?.authorCanClose !== false;
     const isStaff = interaction.member?.permissions?.has(PermissionFlagsBits.ManageChannels) ||
                     interaction.member?.permissions?.has(PermissionFlagsBits.Administrator) ||
                     interaction.member?.roles?.cache?.some(r => supportRolesList.some(sr => normalizeName(sr) === normalizeName(r.name) || sr === r.id));
 
-    if (!isAuthor && !isStaff) {
+    if (!isStaff && !(isAuthor && authorCanClose)) {
       return safeReply({
-        content: '🚫 **Access Denied**: Only the ticket author or support staff can close this ticket.'
+        content: isAuthor
+          ? '🚫 **Access Denied**: Ticket creators are not allowed to close this ticket. Please wait for staff.'
+          : '🚫 **Access Denied**: Only the ticket author or support staff can close this ticket.'
       }, true);
     }
 
@@ -581,41 +663,6 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
     const serverBaseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
     const webTranscriptUrl = targetTicket ? `${serverBaseUrl}/transcripts/${targetTicket.id}` : `${serverBaseUrl}/transcripts/${channel.id}`;
 
-    // Send DM Receipt & 1-5 Star Feedback buttons to Ticket Author
-    if (targetTicket && targetTicket.authorId) {
-      try {
-        const ticketAuthor = await interaction.client.users.fetch(targetTicket.authorId).catch(() => null);
-        if (ticketAuthor) {
-          const receiptEmbed = new EmbedBuilder()
-            .setTitle('How was your experience?')
-            .setDescription(
-              `Your **${targetTicket.topic || 'Purchase'}** ticket \`${channel.name}\` was closed.\n\n` +
-              `🌐 **Transcript**: [Click here to view your transcript online](${webTranscriptUrl})\n\n` +
-              `⭐ Tap **1–5** below to rate your experience.\n` +
-              `⭐ **1–3 stars**: we'll ask for a short reason so we can improve.\n` +
-              `⭐ **4–5 stars**: thank you — your rating is logged for the team.`
-            )
-            .setColor('#e11d48')
-            .setFooter({ text: `${guild.name || 'ADAM CORPORATION'} • Your feedback helps us improve` })
-            .setTimestamp();
-
-          const ratingRow = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`ticket_rate_1_${targetTicket.id}`).setLabel('1').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId(`ticket_rate_2_${targetTicket.id}`).setLabel('2').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId(`ticket_rate_3_${targetTicket.id}`).setLabel('3').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId(`ticket_rate_4_${targetTicket.id}`).setLabel('⭐ 4').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId(`ticket_rate_5_${targetTicket.id}`).setLabel('⭐ 5').setStyle(ButtonStyle.Success)
-          );
-
-          await ticketAuthor.send({ embeds: [receiptEmbed], components: [ratingRow] }).catch(() => {
-            console.log(`Could not send DM receipt to user ${targetTicket.authorId} (user has DMs closed).`);
-          });
-        }
-      } catch (e) {
-        console.error('Error sending DM receipt:', e.message);
-      }
-    }
-
     // Generate complete transcript using multi-page pagination loop (up to 500 messages)
     let messageList = [];
     try {
@@ -638,19 +685,19 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
     // Save messages in DB ticket record for dashboard transcript viewer
     if (targetTicket && messageList.length > 0) {
       targetTicket.messages = messageList.map(m => {
-        let content = m.cleanContent || m.content || '';
+        const content = m.cleanContent || m.content || '';
         const attachments = m.attachments ? Array.from(m.attachments.values()).map(a => ({ name: a.name, url: a.url })) : [];
         return {
           author: m.author ? m.author.tag : 'System',
           authorAvatar: m.author ? m.author.displayAvatarURL() : undefined,
-          content: content || '[Empty / System Message]',
+          content: content || '',
           attachments,
           timestamp: new Date(m.createdTimestamp).toISOString()
         };
       });
     }
 
-    // Generate HTML Transcript
+    // Generate HTML Transcript (sent as .html file to both user DM and close log channel)
     let htmlContent = '';
     try {
       htmlContent = generateDiscordHtmlTranscript({
@@ -667,37 +714,83 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
       console.error('[Ticket Transcript] Error generating HTML transcript:', transcriptErr);
     }
 
-    // Build Transcript Text File with attachment URLs and clean formatting
-    let transcriptText = `====================================================\n`;
-    transcriptText += `ADAM CORPORATION — TICKET TRANSCRIPT\n`;
-    transcriptText += `Ticket Channel: #${channel.name}\n`;
-    transcriptText += `Opened By: ${targetTicket?.authorTag || 'Unknown'} (${targetTicket?.authorId || 'N/A'})\n`;
-    transcriptText += `Closed By: ${user.tag} (${user.id})\n`;
-    transcriptText += `Date: ${new Date().toLocaleString()}\n`;
-    transcriptText += `Total Messages: ${messageList.length}\n`;
-    transcriptText += `====================================================\n\n`;
-
-    messageList.forEach(m => {
-      const time = new Date(m.createdTimestamp).toLocaleString();
-      const author = m.author ? m.author.tag : 'System';
-      let content = m.cleanContent || m.content || '';
-      if (m.attachments && m.attachments.size > 0) {
-        const attachList = m.attachments.map(a => `[Attachment: ${a.name} -> ${a.url}]`).join(' ');
-        content = content ? `${content} ${attachList}` : attachList;
-      }
-      if (m.embeds && m.embeds.length > 0) {
-        const embedSummary = m.embeds.map(e => `[Embed: ${e.title || 'Rich Content'}]`).join(' ');
-        content = content ? `${content} ${embedSummary}` : embedSummary;
-      }
-      transcriptText += `[${time}] ${author}: ${content}\n`;
-    });
-
-    const buffer = Buffer.from(transcriptText, 'utf-8');
-    const attachment = new AttachmentBuilder(buffer, { name: `transcript-${channel.name}.txt` });
     const htmlBuffer = Buffer.from(htmlContent || 'Transcript generation error', 'utf-8');
-    const htmlAttachment = new AttachmentBuilder(htmlBuffer, { name: `transcript-${channel.name}.html` });
+    const transcriptFileName = `transcript-${channel.name}.html`;
 
-    // Send transcript log embed + files to closeLogChannel
+    // Send DM Receipt + .html transcript file + 1-5 Star Feedback buttons to Ticket Author
+    const closeDmCfg = getCloseDmConfig();
+    if (closeDmCfg.enabled && targetTicket && targetTicket.authorId) {
+      try {
+        const ticketAuthor = await interaction.client.users.fetch(targetTicket.authorId).catch(() => null);
+        if (ticketAuthor) {
+          const topicLabel = targetTicket.topic || 'Support';
+          const guildLabel = guild.name || 'ADAM CORPORATION';
+          let description = String(closeDmCfg.descriptionTemplate || DEFAULT_CLOSE_DM_CONFIG.descriptionTemplate)
+            .replace(/\{topic\}/gi, topicLabel)
+            .replace(/\{channelName\}/gi, channel.name)
+            .replace(/\{guildName\}/gi, guildLabel)
+            .replace(/\{transcriptUrl\}/gi, webTranscriptUrl);
+
+          if (!closeDmCfg.includeTranscript) {
+            description = description
+              .split('\n')
+              .filter((line) => !line.toLowerCase().includes('transcript'))
+              .join('\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+          }
+
+          const footerText = String(closeDmCfg.footerText || '')
+            .replace(/\{guildName\}/gi, guildLabel)
+            .replace(/\{topic\}/gi, topicLabel)
+            .replace(/\{channelName\}/gi, channel.name)
+            .trim();
+
+          const receiptEmbed = new EmbedBuilder()
+            .setTitle(closeDmCfg.embedTitle || DEFAULT_CLOSE_DM_CONFIG.embedTitle)
+            .setDescription(description || `Your ticket \`${channel.name}\` was closed.`)
+            .setColor(closeDmCfg.embedColor || '#e11d48');
+
+          if (footerText) {
+            receiptEmbed.setFooter({ text: footerText });
+          }
+          if (closeDmCfg.showTimestamp) {
+            receiptEmbed.setTimestamp();
+          }
+
+          const components = [];
+          if (closeDmCfg.includeRatingButtons) {
+            const ratingRow = new ActionRowBuilder().addComponents(
+              closeDmCfg.ratingButtons.map((btn, idx) =>
+                new ButtonBuilder()
+                  .setCustomId(`ticket_rate_${idx + 1}_${targetTicket.id}`)
+                  .setLabel(btn.label || String(idx + 1))
+                  .setStyle(BUTTON_STYLE_MAP[btn.style] || ButtonStyle.Secondary)
+              )
+            );
+            components.push(ratingRow);
+          }
+
+          const dmFiles = closeDmCfg.includeTranscript
+            ? [new AttachmentBuilder(htmlBuffer, { name: transcriptFileName })]
+            : [];
+
+          await ticketAuthor.send({
+            embeds: [receiptEmbed],
+            components,
+            files: dmFiles
+          }).catch(() => {
+            console.log(`Could not send DM receipt to user ${targetTicket.authorId} (user has DMs closed).`);
+          });
+        }
+      } catch (e) {
+        console.error('Error sending DM receipt:', e.message);
+      }
+    }
+
+    const htmlAttachment = new AttachmentBuilder(htmlBuffer, { name: transcriptFileName });
+
+    // Send transcript log embed + .html file to closeLogChannel
     const panel = (targetTicket?.panelId && dbPanels.get(targetTicket.panelId)) || dbPanels.get('default-purchase-panel');
     const targetCloseLogName = normalizeName((panel?.closeLogChannel || 'ticket-logs').replace('#', ''));
     let logChannel = guild.channels.cache.find(c => 
@@ -738,7 +831,7 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
 
       await logChannel.send({
         embeds: [logEmbed],
-        files: [htmlAttachment, attachment]
+        files: [htmlAttachment]
       }).catch(e => console.error('Error sending log transcript to channel:', e));
     }
 
@@ -757,11 +850,13 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
     const tickets = dbTickets.get('tickets', []);
     const ticketIndex = tickets.findIndex(t => t.channelId === channel.id);
     const targetTicket = ticketIndex !== -1 ? tickets[ticketIndex] : null;
+    const panel = (targetTicket?.panelId && dbPanels.get(targetTicket.panelId)) || dbPanels.get('default-purchase-panel');
 
-    // Prevent ticket author from claiming their own ticket
-    if (targetTicket && targetTicket.authorId === user.id) {
+    // Enforce creator claim restriction (default: ticket creator cannot claim their own ticket)
+    const authorCanClaim = Boolean(panel?.authorCanClaim);
+    if (targetTicket && targetTicket.authorId === user.id && !authorCanClaim) {
       return safeReply({
-        content: '🚫 **Claim Restricted**: You cannot claim your own ticket! Only staff members can claim tickets.'
+        content: '🚫 **Claim Restricted**: The ticket creator cannot claim their own ticket. Only staff members can claim tickets.'
       }, true);
     }
 
@@ -770,37 +865,13 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
         await interaction.deferReply().catch(() => {});
       }
     } catch (e) {}
-    await safeReply({ content: `🙋‍♂️ Ticket claimed by <@${user.id}>!` });
 
-    // Move channel into Category upon claim
-    const panel = (targetTicket?.panelId && dbPanels.get(targetTicket.panelId)) || dbPanels.get('default-purchase-panel');
-    const categoryName = panel?.category || targetTicket?.topic || 'Purchase';
-    const catNameNorm = normalizeName(categoryName);
-
-    let categoryChannel = guild.channels.cache.find(c => 
-      c.type === ChannelType.GuildCategory && (
-        c.id === categoryName || 
-        normalizeName(c.name) === catNameNorm ||
-        normalizeName(c.name).includes(catNameNorm)
-      )
-    );
-
-    if (!categoryChannel) {
-      try {
-        categoryChannel = await guild.channels.create({
-          name: categoryName,
-          type: ChannelType.GuildCategory
-        });
-      } catch (e) {
-        console.log('Could not create category on claim:', e.message);
-      }
-    }
-
-    if (categoryChannel && channel.setParent) {
-      await channel.setParent(categoryChannel.id, { lockPermissions: false }).catch((err) => {
-        console.error('Error moving channel to category on claim:', err.message);
-      });
-    }
+    const movedCatName = await moveTicketToClaimedCategory({ guild, channel, panel });
+    await safeReply({
+      content: movedCatName
+        ? `✅ Ticket claimed by <@${user.id}> and moved to **${movedCatName}**.`
+        : `✅ Ticket claimed by <@${user.id}>!`
+    });
 
     if (targetTicket) {
       targetTicket.status = 'in_progress';
@@ -809,6 +880,36 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
       if (broadcastWs) broadcastWs('ticket_updated', targetTicket);
     }
   }
+}
+
+async function moveTicketToClaimedCategory({ guild, channel, panel }) {
+  const claimedCatId = String(panel?.claimedCategoryId || '').trim();
+  if (!claimedCatId || !channel?.setParent || !guild) return null;
+
+  let categoryChannel = guild.channels.cache.find(
+    (c) => c.type === ChannelType.GuildCategory && c.id === claimedCatId
+  );
+
+  if (!categoryChannel) {
+    try {
+      const fetched = await guild.channels.fetch(claimedCatId).catch(() => null);
+      if (fetched && fetched.type === ChannelType.GuildCategory) {
+        categoryChannel = fetched;
+      }
+    } catch (e) {}
+  }
+
+  if (!categoryChannel) {
+    console.warn(`[Ticket Claim] Claimed Category ID "${claimedCatId}" not found in guild ${guild.id}.`);
+    return null;
+  }
+
+  if (channel.parentId !== categoryChannel.id) {
+    await channel.setParent(categoryChannel.id, { lockPermissions: false }).catch((err) => {
+      console.error('Error moving channel to claimed category:', err.message);
+    });
+  }
+  return categoryChannel.name;
 }
 
 // Handle star rating button clicks (1-5 stars) and feedback modal submission
@@ -830,6 +931,7 @@ export async function handleTicketRatingInteraction(interaction, broadcastWs) {
   };
 
   // 1. Star Rating Button Click
+  const closeDmCfg = getCloseDmConfig();
   if (interaction.isButton() && interaction.customId.startsWith('ticket_rate_')) {
     const parts = interaction.customId.split('_');
     const stars = parseInt(parts[2]);
@@ -839,13 +941,13 @@ export async function handleTicketRatingInteraction(interaction, broadcastWs) {
       // 1-3 stars: Show modal asking for a reason
       const modal = new ModalBuilder()
         .setCustomId(`ticket_feedback_modal_${stars}_${ticketId}`)
-        .setTitle('Feedback Reason');
+        .setTitle((closeDmCfg.modalTitle || 'Feedback Reason').slice(0, 45));
 
       const feedbackInput = new TextInputBuilder()
         .setCustomId('feedback_reason')
-        .setLabel('Why did you give this rating?')
+        .setLabel((closeDmCfg.modalLabel || 'Why did you give this rating?').slice(0, 45))
         .setStyle(TextInputStyle.Paragraph)
-        .setPlaceholder('We’ll ask for a short reason so we can improve...')
+        .setPlaceholder((closeDmCfg.modalPlaceholder || 'Share a short reason so we can improve...').slice(0, 100))
         .setRequired(false)
         .setMaxLength(500);
 
@@ -873,7 +975,7 @@ export async function handleTicketRatingInteraction(interaction, broadcastWs) {
       }
 
       await safeReply({
-        content: '• **Thank you.** We appreciate your rating.'
+        content: closeDmCfg.thankYouMessage || '• **Thank you.** We appreciate your rating.'
       }, true);
 
       // Post Feedback Log to Guild Log Channel
@@ -903,7 +1005,7 @@ export async function handleTicketRatingInteraction(interaction, broadcastWs) {
     }
 
     await safeReply({
-      content: '• **Thank you.** We appreciate your rating.'
+      content: closeDmCfg.thankYouMessage || '• **Thank you.** We appreciate your rating.'
     }, true);
 
     // Post Feedback Log to Guild Log Channel
@@ -919,17 +1021,19 @@ async function sendFeedbackLogToGuild(interaction, ticket, stars, feedbackText) 
     || client.guilds.cache.first();
   if (!guild) return;
 
+  const closeDmCfg = getCloseDmConfig();
   const panel = (ticket?.panelId && dbPanels.get(ticket.panelId)) || dbPanels.get('default-purchase-panel');
-  const targetCloseLogName = normalizeName((panel?.closeLogChannel || 'ticket-logs').replace('#', ''));
+  const preferredChannel = closeDmCfg.feedbackLogChannelId || panel?.closeLogChannel || 'ticket-logs';
+  const targetCloseLogName = normalizeName(preferredChannel.replace('#', ''));
   let logChannel = guild.channels.cache.find(c => 
-    c.isTextBased() && (c.id === panel?.closeLogChannel || normalizeName(c.name) === targetCloseLogName)
+    c.isTextBased() && (c.id === preferredChannel || normalizeName(c.name) === targetCloseLogName)
   );
   if (!logChannel) {
     try {
       const fetched = await guild.channels.fetch().catch(() => null);
       if (fetched) {
         logChannel = fetched.find(c => 
-          c.isTextBased() && (c.id === panel?.closeLogChannel || normalizeName(c.name) === targetCloseLogName)
+          c.isTextBased() && (c.id === preferredChannel || normalizeName(c.name) === targetCloseLogName)
         );
       }
     } catch (e) {}
@@ -993,13 +1097,16 @@ export async function handleTicketSlashCommand(interaction, broadcastWs) {
     const panel = (targetTicket?.panelId && dbPanels.get(targetTicket.panelId)) || dbPanels.get('default-purchase-panel');
     const supportRolesList = panel?.supportRoles || ['Founder', 'Staff', 'Manager'];
     const isAuthor = targetTicket && targetTicket.authorId === user.id;
+    const authorCanClose = panel?.authorCanClose !== false;
     const isStaff = member.permissions.has(PermissionFlagsBits.ManageChannels) ||
                     member.permissions.has(PermissionFlagsBits.Administrator) ||
                     member.roles.cache.some(r => supportRolesList.some(sr => normalizeName(sr) === normalizeName(r.name) || sr === r.id));
 
-    if (!isAuthor && !isStaff) {
+    if (!isStaff && !(isAuthor && authorCanClose)) {
       return interaction.reply({
-        content: '🚫 **Access Denied**: Only the ticket author or staff can close this ticket.',
+        content: isAuthor
+          ? '🚫 **Access Denied**: Ticket creators are not allowed to close this ticket. Please wait for staff.'
+          : '🚫 **Access Denied**: Only the ticket author or staff can close this ticket.',
         flags: MessageFlags.Ephemeral
       });
     }
@@ -1078,9 +1185,16 @@ export async function handleTicketSlashCommand(interaction, broadcastWs) {
   }
 
   if (subcommand === 'claim') {
-    if (targetTicket && targetTicket.authorId === user.id) {
-      return interaction.reply({ content: '🚫 You cannot claim your own ticket.', flags: MessageFlags.Ephemeral });
+    const panel = (targetTicket?.panelId && dbPanels.get(targetTicket.panelId)) || dbPanels.get('default-purchase-panel');
+    const authorCanClaim = Boolean(panel?.authorCanClaim);
+    if (targetTicket && targetTicket.authorId === user.id && !authorCanClaim) {
+      return interaction.reply({
+        content: '🚫 **Claim Restricted**: The ticket creator cannot claim their own ticket.',
+        flags: MessageFlags.Ephemeral
+      });
     }
+
+    const movedCatName = await moveTicketToClaimedCategory({ guild, channel, panel });
 
     if (targetTicket) {
       targetTicket.status = 'in_progress';
@@ -1089,6 +1203,10 @@ export async function handleTicketSlashCommand(interaction, broadcastWs) {
       if (broadcastWs) broadcastWs('ticket_updated', targetTicket);
     }
 
-    return interaction.reply({ content: `🙋‍♂️ Ticket claimed by <@${user.id}>!` });
+    return interaction.reply({
+      content: movedCatName
+        ? `✅ Ticket claimed by <@${user.id}> and moved to **${movedCatName}**.`
+        : `✅ Ticket claimed by <@${user.id}>!`
+    });
   }
 }

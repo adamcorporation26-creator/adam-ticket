@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { 
   isSupabaseConfigured,
   fetchPanelsFromSupabase,
@@ -11,10 +14,73 @@ import {
   upsertAuditLogToSupabase
 } from './supabase.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DATA_DIR = path.join(__dirname, '../../data');
+
+function ensureDataDir() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+  } catch (err) {
+    console.error('[Database] Failed to create data directory:', err.message);
+  }
+}
+
+function getCollectionFile(collectionType) {
+  if (!collectionType) return null;
+  return path.join(DATA_DIR, `${collectionType}.json`);
+}
+
+function readLocalJson(collectionType) {
+  const filePath = getCollectionFile(collectionType);
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw.trim()) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    console.warn(`[Database] Could not read ${collectionType}.json:`, err.message);
+    return null;
+  }
+}
+
+function writeLocalJson(collectionType, data) {
+  const filePath = getCollectionFile(collectionType);
+  if (!filePath) return;
+  try {
+    ensureDataDir();
+    const json = JSON.stringify(data, null, 2);
+    const tmpPath = `${filePath}.tmp`;
+    fs.writeFileSync(tmpPath, json, 'utf8');
+    try {
+      fs.renameSync(tmpPath, filePath);
+    } catch {
+      fs.writeFileSync(filePath, json, 'utf8');
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    }
+  } catch (err) {
+    console.error(`[Database] Failed saving ${collectionType}.json:`, err.message);
+  }
+}
+
 class SupabaseDatabase {
   constructor(initialData = {}, collectionType = null) {
-    this.data = initialData;
     this.collectionType = collectionType; // 'panels' | 'tickets' | 'settings' | 'audit_logs'
+    const persisted = readLocalJson(collectionType);
+    if (persisted) {
+      this.data = collectionType === 'tickets' || collectionType === 'audit_logs'
+        ? { ...initialData, ...persisted }
+        : { ...initialData, ...persisted };
+    } else {
+      this.data = initialData;
+    }
+  }
+
+  persistLocal() {
+    writeLocalJson(this.collectionType, this.data);
   }
 
   get(key, defaultValue = null) {
@@ -23,6 +89,7 @@ class SupabaseDatabase {
 
   set(key, value) {
     this.data[key] = value;
+    this.persistLocal();
 
     // Asynchronously persist to Supabase in the background
     if (isSupabaseConfigured()) {
@@ -54,6 +121,7 @@ class SupabaseDatabase {
     } else {
       this.data.tickets.push(ticket);
     }
+    this.persistLocal();
 
     if (isSupabaseConfigured()) {
       upsertTicketToSupabase(ticket).catch(e => console.error(`[Supabase Ticket Add Error ${ticket.id}]`, e));
@@ -73,6 +141,7 @@ class SupabaseDatabase {
     } else {
       this.data.tickets.push(ticket);
     }
+    this.persistLocal();
 
     if (isSupabaseConfigured()) {
       upsertTicketToSupabase(ticket).catch(e => console.error(`[Supabase Ticket Update Error ${ticket.id}]`, e));
@@ -93,6 +162,7 @@ class SupabaseDatabase {
       this.data.logs = [];
     }
     this.data.logs = [logItem, ...this.data.logs.slice(0, 49)];
+    this.persistLocal();
 
     if (isSupabaseConfigured()) {
       upsertAuditLogToSupabase(logItem).catch(e => console.error('[Supabase Log Add Error]', e));
@@ -108,6 +178,7 @@ class SupabaseDatabase {
   syncData(newData) {
     if (newData && typeof newData === 'object') {
       this.data = newData;
+      this.persistLocal();
     }
   }
 }
@@ -118,12 +189,17 @@ export const dbPanels = new SupabaseDatabase({
     id: 'default-purchase-panel',
     name: 'Purchase Ticket Panel',
     channelType: 'text',
-    category: '╰--- 𝐓𝐢𝐜𝐤𝐞𝐭𝐬',
-    supportRoles: ['𝐒𝐭𝐚𝐟𝐟', '𝐌𝐚𝐧𝐚𝐠𝐞𝐫', '𝐅𝐨𝐮𝐧𝐝𝐞𝐫'],
+    category: '',
+    claimedCategoryId: '',
+    showClaimButton: true,
+    showCloseButton: true,
+    authorCanClaim: false,
+    authorCanClose: true,
+    supportRoles: [],
     blockedRoles: [],
     customTicketName: 'buy-{USER_NAME}',
-    openLogChannel: '#ticket-logs',
-    closeLogChannel: '#ticket-logs',
+    openLogChannel: '',
+    closeLogChannel: '',
     embed: {
       authorName: '𝐀𝐃𝐀𝐌 𝐂𝐎𝐑𝐏𝐎𝐑𝐀𝐓𝐈𝐎𝐍 𝐓𝐢𝐜𝐤𝐞𝐭𝐬',
       authorUrl: '',
@@ -138,9 +214,9 @@ export const dbPanels = new SupabaseDatabase({
       footerText: ''
     },
     welcomeMessage: {
-      content: 'Welcome {USER}. You can continue your purchase in 🛒 {GUILD_NAME} here.\n\nWait for a moment our Staffs will help you!',
-      embedTitle: 'Ticket Created!',
-      embedDescription: 'Please describe your request in detail. Staff will respond shortly.',
+      content: '{USER}\n\n**Thank you for choosing ADAM CORPORATION.**\nThis is your **private purchase channel**. Staff who were pinged will assist with **payment** and **access** shortly.\n\n**Please share**\n🔹 The **product or package** you want\n🔹 **Country / currency** if it changes how we invoice\n🔹 Any **prior order or ticket** reference\n\n**House rules**\n🔸 Keep the thread focused — avoid unnecessary pings.\n🔸 Serious buyers only; abuse may lead to **restriction**.',
+      embedTitle: 'ADAM CORPORATION • Purchase ticket',
+      promptMessage: '**What would you like to purchase?** Reply here with any special instructions for staff.',
       color: '#e11d48'
     },
     buttons: [
@@ -167,12 +243,17 @@ export const dbPanels = new SupabaseDatabase({
     id: 'default-support-panel',
     name: 'Support Ticket Panel',
     channelType: 'text',
-    category: '╰--- 𝐒𝐮𝐩𝐩𝐨𝐫𝐭',
-    supportRoles: ['𝐒𝐭𝐚𝐟𝐟', '𝐌𝐚𝐧𝐚𝐠𝐞𝐫', '𝐅𝐨𝐮𝐧𝐝𝐞𝐫'],
+    category: '',
+    claimedCategoryId: '',
+    showClaimButton: true,
+    showCloseButton: true,
+    authorCanClaim: false,
+    authorCanClose: true,
+    supportRoles: [],
     blockedRoles: [],
     customTicketName: 'support-{USER_NAME}',
-    openLogChannel: '#𝐒𝐮𝐩𝐩𝐨𝐫𝐭-𝐓𝐢𝐜𝐤𝐞𝐭-𝐋𝐨𝐠𝐬',
-    closeLogChannel: '#𝐒𝐮𝐩𝐩𝐨𝐫𝐭-𝐓𝐢𝐜𝐤𝐞𝐭-𝐋𝐨𝐠𝐬',
+    openLogChannel: '',
+    closeLogChannel: '',
     embed: {
       authorName: 'ADAM Corporation Support',
       authorUrl: '',
@@ -187,9 +268,9 @@ export const dbPanels = new SupabaseDatabase({
       footerText: ''
     },
     welcomeMessage: {
-      content: 'Welcome {USER}. Our support team will assist you in {GUILD_NAME}.\n\nWait for a moment our Staffs will help you!!',
-      embedTitle: 'Support Ticket Created!',
-      embedDescription: 'Please describe your issue in detail. Staff will respond shortly.',
+      content: '{USER}\n\n**Thank you for reaching out to ADAM CORPORATION.**\nThis is your **private support channel**. Staff who were pinged will assist you shortly.\n\n**Please share**\n🔹 A clear description of your **issue or request**\n🔹 Any **error messages** or screenshots if relevant\n🔹 Any **prior order or ticket** reference\n\n**House rules**\n🔸 Keep the thread focused — avoid unnecessary pings.\n🔸 Stay respectful; abuse may lead to **restriction**.',
+      embedTitle: 'ADAM CORPORATION • Support ticket',
+      promptMessage: '**How can we help you?** Reply here with extra details or screenshots and staff will assist you shortly.',
       color: '#e11d48'
     },
     buttons: [
@@ -220,16 +301,17 @@ export const dbTickets = new SupabaseDatabase({
 
 export const dbSettings = new SupabaseDatabase({
   guildName: 'ADAM CORPORATION',
-  memberCount: 579,
+  memberCount: 0,
   channelsCount: 118,
   rolesCount: 39,
   botsCount: 13,
   emojisCount: 16,
   stickersCount: 4,
-  supportRoles: ['Founder', 'Staff', 'Manager'],
+  supportRoles: [],
   blockedRoles: [],
-  defaultCategory: 'Purchase',
-  logChannel: '#ticket-logs'
+  upiAllowedRoleIds: [],
+  defaultCategory: '',
+  logChannel: ''
 }, 'settings');
 
 export const dbAuditLogs = new SupabaseDatabase({
@@ -240,8 +322,17 @@ export const dbAuditLogs = new SupabaseDatabase({
 // DATABASE INITIALIZATION & SUPABASE SYNC
 // ============================================================================
 export async function initDatabase() {
+  ensureDataDir();
+  // Ensure initial local snapshot exists so every category is backed on disk
+  for (const store of [dbPanels, dbTickets, dbSettings, dbAuditLogs]) {
+    const fp = getCollectionFile(store.collectionType);
+    if (fp && !fs.existsSync(fp)) {
+      store.persistLocal();
+    }
+  }
+
   if (!isSupabaseConfigured()) {
-    console.log('[Database] ⚠️ Supabase not configured in .env - running on in-memory storage.');
+    console.log(`[Database] 💾 Local persistent storage active (${DATA_DIR}).`);
     return;
   }
 

@@ -9,12 +9,24 @@ import Settings from './components/Settings.jsx';
 import AuditLogs from './components/AuditLogs.jsx';
 import ServerEmojis from './components/ServerEmojis.jsx';
 import LoginPage from './components/LoginPage.jsx';
+import AmbientEffects from './components/AmbientEffects.jsx';
+import Payment from './components/Payment.jsx';
+import BotInfo from './components/BotInfo.jsx';
+import CloseDm from './components/CloseDm.jsx';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    return localStorage.getItem('adam_admin_auth') === 'authenticated';
+    const auth = localStorage.getItem('adam_admin_auth') || sessionStorage.getItem('adam_admin_auth');
+    const user = localStorage.getItem('adam_admin_user') || sessionStorage.getItem('adam_admin_user');
+    return auth === 'authenticated' && Boolean(user) && user !== 'adamadmin';
   });
-  const [currentTab, setCurrentTab] = useState('panels'); // Default to Panels
+  const [currentTab, setCurrentTabState] = useState(() => {
+    return localStorage.getItem('adam_active_tab') || 'panels';
+  });
+  const setCurrentTab = (tab) => {
+    localStorage.setItem('adam_active_tab', tab);
+    setCurrentTabState(tab);
+  };
   const [stats, setStats] = useState(null);
   const [panels, setPanels] = useState({});
   const [activePanel, setActivePanel] = useState(null);
@@ -87,7 +99,7 @@ export default function App() {
   }, []);
 
   const getAuthHeaders = () => {
-    const token = localStorage.getItem('adam_admin_token');
+    const token = localStorage.getItem('adam_admin_token') || sessionStorage.getItem('adam_admin_token');
     return {
       'Content-Type': 'application/json',
       'x-adam-admin-auth': 'authenticated',
@@ -95,7 +107,7 @@ export default function App() {
     };
   };
 
-  const handleSavePanel = async (updatedPanel) => {
+  const handleSavePanel = async (updatedPanel, options = {}) => {
     try {
       const res = await fetch(`/api/panels/${updatedPanel.id}`, {
         method: 'POST',
@@ -104,11 +116,18 @@ export default function App() {
       });
       const data = await res.json();
       if (data.success) {
-        setActivePanel(data.panel);
-        fetchData();
+        setPanels(prev => ({ ...prev, [data.panel.id]: data.panel }));
+        if (!activePanel || activePanel.id === data.panel.id) {
+          setActivePanel(data.panel);
+        }
+        if (!options.skipRefresh) {
+          fetchData();
+        }
       }
+      return data;
     } catch (err) {
       console.error('Save panel error:', err);
+      return { success: false, error: err.message };
     }
   };
 
@@ -154,14 +173,17 @@ export default function App() {
   const tabTitles = {
     dashboard: 'Server Management',
     panels: 'Panels & Embed Builder',
+    payment: 'Payment & UPI QR',
     templates: 'Templates',
     history: 'Ticket History',
+    close_dm: 'Close Ticket DM',
     applications: 'Applications',
     custom_commands: 'Custom Commands',
     statistics: 'Statistics',
     settings: 'Settings',
     permissions: 'Permissions',
     audit_logs: 'Audit Logs',
+    bot_info: 'Bot Info',
     personalizer: 'Bot Personalizer',
     emojis: 'Server Emojis'
   };
@@ -170,6 +192,9 @@ export default function App() {
     localStorage.removeItem('adam_admin_auth');
     localStorage.removeItem('adam_admin_user');
     localStorage.removeItem('adam_admin_token');
+    sessionStorage.removeItem('adam_admin_auth');
+    sessionStorage.removeItem('adam_admin_user');
+    sessionStorage.removeItem('adam_admin_token');
     setIsAuthenticated(false);
   };
 
@@ -178,24 +203,26 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#0b0b0d] text-zinc-100 font-sans">
-      <Sidebar 
-        currentTab={currentTab} 
-        setCurrentTab={setCurrentTab} 
-        serverInfo={settings}
-        selectedGuildId={selectedGuildId}
-        onSelectGuild={handleSelectGuild}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0">
-        <Header 
-          botStatus={botStatus} 
-          currentTabTitle={tabTitles[currentTab] || 'Server Management'} 
-          activeServer={stats?.activeServer}
-          onLogout={handleLogout}
+    <div className="relative flex min-h-screen bg-black text-zinc-100 font-sans">
+      <AmbientEffects />
+      <div className="relative z-10 flex w-full min-h-screen">
+        <Sidebar 
+          currentTab={currentTab} 
+          setCurrentTab={setCurrentTab} 
+          serverInfo={settings}
+          selectedGuildId={selectedGuildId}
+          onSelectGuild={handleSelectGuild}
         />
 
-        <main className="flex-1 overflow-y-auto pb-12">
+        <div className="flex-1 flex flex-col min-w-0">
+          <Header 
+            botStatus={botStatus} 
+            currentTabTitle={tabTitles[currentTab] || 'Server Management'} 
+            activeServer={stats?.activeServer}
+            onLogout={handleLogout}
+          />
+
+          <main key={currentTab} className="flex-1 overflow-y-auto pb-12 xa-page-enter">
           {currentTab === 'dashboard' && (
             <DashboardOverview 
               stats={stats} 
@@ -232,11 +259,19 @@ export default function App() {
             />
           )}
 
+          {currentTab === 'payment' && (
+            <Payment />
+          )}
+
           {currentTab === 'history' && (
             <TicketHistory 
               tickets={tickets} 
               onCloseTicket={handleCloseTicket} 
             />
+          )}
+
+          {currentTab === 'close_dm' && (
+            <CloseDm />
           )}
 
           {currentTab === 'settings' && (
@@ -250,16 +285,23 @@ export default function App() {
             <AuditLogs />
           )}
 
-          {!['dashboard', 'panels', 'emojis', 'history', 'settings', 'audit_logs'].includes(currentTab) && (
-            <div className="p-12 text-center text-zinc-500 space-y-3">
-              <div className="text-4xl">👑</div>
-              <h2 className="text-lg font-bold text-zinc-300 capitalize">{tabTitles[currentTab]} Module</h2>
-              <p className="text-xs text-zinc-500 max-w-md mx-auto">
-                This section is configured and ready for additional custom module expansions in your local environment.
-              </p>
+          {currentTab === 'bot_info' && (
+            <BotInfo />
+          )}
+
+          {!['dashboard', 'panels', 'payment', 'emojis', 'history', 'close_dm', 'settings', 'audit_logs', 'bot_info'].includes(currentTab) && (
+            <div className="p-16 flex flex-col items-center justify-center text-center space-y-3">
+              <div className="xa-card px-10 py-12 max-w-md w-full space-y-3">
+                <span className="xa-eyebrow mx-auto">Module</span>
+                <h2 className="text-xl font-display font-bold text-white capitalize">{tabTitles[currentTab]}</h2>
+                <p className="text-xs text-zinc-500 leading-relaxed">
+                  This section is ready for future custom extensions.
+                </p>
+              </div>
             </div>
           )}
         </main>
+      </div>
       </div>
     </div>
   );

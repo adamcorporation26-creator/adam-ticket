@@ -9,12 +9,23 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { dbPanels, dbTickets, dbSettings, dbAuditLogs } from '../db/database.js';
 import { getBotClient, deployPanelEmbed } from '../bot/index.js';
 import { generateDiscordHtmlTranscript } from '../bot/transcriptGenerator.js';
+import { UPI_CONFIG, getAllowedUpiRoleIds, getUpiEmbedColor, generateUpiQrPngBuffer } from '../bot/upiQr.js';
+import { getBinanceConfig, getPaypalConfig, DEFAULT_BINANCE_CONFIG, DEFAULT_PAYPAL_CONFIG } from '../bot/paymentMethods.js';
+import {
+  DISPLAY_NAME_FONTS,
+  DISPLAY_NAME_EFFECTS,
+  getBotProfile,
+  applyBotProfile,
+  toBoldSerif,
+  getLiveAdamCorpCounts
+} from '../bot/profileManager.js';
+import { DEFAULT_CLOSE_DM_CONFIG, getCloseDmConfig } from '../bot/ticketHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'adamadmin';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'adam0626';
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'ADAM CORP ADMIN';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'AdamCorp@1290';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'adam-ticket-king-secure-secret-2026';
 
 // Cryptographic token creation and validation
@@ -153,6 +164,66 @@ export function createServer(port = 3001) {
     return res.status(401).json({ success: false, message: 'Invalid username or password' });
   });
 
+  // Bot Profile / Info (Vampyre Neon Style, Live Status, Bio)
+  app.get('/api/bot/profile', async (req, res) => {
+    const client = getBotClient();
+    const guild = resolveGuild(client, req.query.guildId);
+    const settings = dbSettings.all();
+    const liveCounts = guild ? null : await getLiveAdamCorpCounts();
+    const liveMemberCount = guild
+      ? (guild.approximateMemberCount || guild.memberCount || 0)
+      : (liveCounts?.memberCount || settings.memberCount || 0);
+    const liveOnlineCount = guild
+      ? (guild.approximatePresenceCount || 0)
+      : (liveCounts?.onlineCount || 0);
+    res.json({
+      profile: getBotProfile(),
+      fonts: DISPLAY_NAME_FONTS,
+      effects: DISPLAY_NAME_EFFECTS,
+      online: Boolean(client && client.isReady()),
+      botTag: client?.user?.tag || null,
+      botAvatar: client?.user?.displayAvatarURL() || '/adam_corp_logo.jpg',
+      memberCount: liveMemberCount,
+      onlineCount: liveOnlineCount,
+      guildName: guild?.name || settings.guildName || 'ADAM CORPORATION',
+      guildsCount: client?.guilds?.cache?.size || 0,
+      ping: client?.isReady() ? client.ws.ping : 0,
+      uptimeMs: client?.uptime || 0
+    });
+  });
+
+  app.post('/api/bot/profile', requireAdminAuth, async (req, res) => {
+    const body = req.body || {};
+    const current = getBotProfile();
+    const updated = {
+      ...current,
+      rawName: typeof body.rawName === 'string' ? body.rawName.trim().slice(0, 32) : current.rawName,
+      displayName: typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 32) : current.displayName,
+      applyNickname: body.applyNickname !== undefined ? Boolean(body.applyNickname) : current.applyNickname,
+      fontId: Number.isFinite(Number(body.fontId)) ? Math.min(12, Math.max(1, Number(body.fontId))) : current.fontId,
+      effectId: Number.isFinite(Number(body.effectId)) ? Math.min(6, Math.max(1, Number(body.effectId))) : current.effectId,
+      colorHex: /^#[0-9a-f]{6}$/i.test(body.colorHex || '') ? body.colorHex.toLowerCase() : current.colorHex,
+      presenceStatus: ['online', 'idle', 'dnd'].includes(body.presenceStatus) ? body.presenceStatus : current.presenceStatus,
+      statusTemplate: typeof body.statusTemplate === 'string' && body.statusTemplate.trim() ? body.statusTemplate.trim().slice(0, 128) : current.statusTemplate,
+      bio: typeof body.bio === 'string' ? body.bio.slice(0, 400) : current.bio,
+    };
+
+    if (body.autoConvertVampyre && updated.rawName) {
+      updated.displayName = toBoldSerif(updated.rawName);
+    }
+
+    dbSettings.set('botProfile', updated);
+    dbAuditLogs.addAuditLog('BOT_PROFILE_SAVED', `Saved bot profile "${updated.displayName}" (font ${updated.fontId}, effect ${updated.effectId})`, req.adminUser || 'Dashboard Admin');
+
+    let applyResult = { ok: false, queued: true, message: 'Saved! Will auto-apply when the Discord bot connects.' };
+    const client = getBotClient();
+    if (client && client.isReady()) {
+      applyResult = await applyBotProfile(client);
+    }
+
+    res.json({ success: true, profile: updated, applyResult });
+  });
+
   // Bot Status
   app.get('/api/bot/status', (req, res) => {
     const client = getBotClient();
@@ -203,11 +274,12 @@ export function createServer(port = 3001) {
     const voiceChannelsCount = guild ? guild.channels.cache.filter(c => c.type === 2).size : 12;
     const totalChannelsCount = guild ? guild.channels.cache.size : 113;
 
+    const liveCounts = guild ? null : await getLiveAdamCorpCounts();
     const activeServer = guild ? {
       id: guild.id,
       name: guild.name,
       iconUrl: guild.iconURL({ extension: 'png' }) || '/adam_corp_logo.jpg',
-      memberCount: guild.memberCount || 579,
+      memberCount: guild.approximateMemberCount || guild.memberCount || 0,
       categoriesCount,
       textChannelsCount,
       voiceChannelsCount,
@@ -216,7 +288,8 @@ export function createServer(port = 3001) {
       id: '1521227404335513610',
       name: 'ADAM CORPORATION',
       iconUrl: '/adam_corp_logo.jpg',
-      memberCount: 579,
+      memberCount: liveCounts?.memberCount || 0,
+      onlineCount: liveCounts?.onlineCount || 0,
       categoriesCount: 14,
       textChannelsCount: 86,
       voiceChannelsCount: 12,
@@ -353,6 +426,33 @@ export function createServer(port = 3001) {
     }
   });
 
+  // Download transcript directly as a .html file
+  app.get('/transcripts/:id/download', (req, res) => {
+    const { id } = req.params;
+    const tickets = dbTickets.get('tickets', []);
+    const ticket = tickets.find(t => t.id === id || t.channelId === id || t.ticketName === id);
+    if (!ticket) {
+      return res.status(404).send('Transcript not found.');
+    }
+
+    let html = ticket.transcriptHtml;
+    if (!html) {
+      const client = getBotClient();
+      const guild = resolveGuild(client, ticket.guildId);
+      html = generateDiscordHtmlTranscript({
+        ticket,
+        messages: ticket.messages || [],
+        guild,
+        closedBy: ticket.closedBy || 'Staff'
+      });
+    }
+
+    const safeFileName = `transcript-${String(ticket.ticketName || ticket.id).replace(/[^a-zA-Z0-9_-]/g, '-')}.html`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    return res.send(html);
+  });
+
   // Transcript JSON metadata
   app.get('/api/tickets/:id/transcript', (req, res) => {
     const { id } = req.params;
@@ -371,7 +471,7 @@ export function createServer(port = 3001) {
   });
 
   // Server & Discord Settings
-  app.get('/api/settings', (req, res) => {
+  app.get('/api/settings', async (req, res) => {
     const baseSettings = dbSettings.all();
     const client = getBotClient();
     const guild = resolveGuild(client, req.query.guildId);
@@ -380,24 +480,27 @@ export function createServer(port = 3001) {
       return res.json({
         ...baseSettings,
         guildName: guild.name,
-        memberCount: guild.memberCount,
+        memberCount: guild.approximateMemberCount || guild.memberCount,
         iconUrl: guild.iconURL({ extension: 'png', size: 256 }) || '/adam_corp_logo.jpg',
         channelsCount: guild.channels.cache.filter(c => c.isTextBased()).size,
         rolesCount: guild.roles.cache.size
       });
     }
 
+    const liveCounts = await getLiveAdamCorpCounts();
     res.json({
       ...baseSettings,
       guildName: baseSettings.guildName || 'ADAM CORPORATION',
-      memberCount: baseSettings.memberCount || 579,
+      memberCount: liveCounts.memberCount || 0,
       iconUrl: '/adam_corp_logo.jpg'
     });
   });
 
   app.post('/api/settings', requireAdminAuth, (req, res) => {
-    const newSettings = req.body;
+    const newSettings = req.body || {};
+    const blockedKeys = new Set(['upiId', 'payeeName', 'upiConfig', 'currency', 'footerText', 'embedTitle', 'embedColor']);
     for (const [key, val] of Object.entries(newSettings)) {
+      if (blockedKeys.has(key)) continue;
       dbSettings.set(key, val);
     }
     dbAuditLogs.addAuditLog('SETTINGS_UPDATE', `Updated server configuration settings`, req.adminUser || 'Dashboard Admin');
@@ -405,29 +508,171 @@ export function createServer(port = 3001) {
     res.json({ success: true, settings: dbSettings.all() });
   });
 
+  // Close Ticket DM & Feedback Rating Receipt Config
+  app.get('/api/close-dm', (req, res) => {
+    res.json({
+      config: getCloseDmConfig(),
+      defaultConfig: DEFAULT_CLOSE_DM_CONFIG
+    });
+  });
+
+  app.post('/api/close-dm', requireAdminAuth, (req, res) => {
+    const body = req.body || {};
+    const current = getCloseDmConfig();
+    const validStyles = new Set(['Primary', 'Secondary', 'Success', 'Danger']);
+
+    const ratingButtons = Array.isArray(body.ratingButtons) && body.ratingButtons.length === 5
+      ? body.ratingButtons.map((b, i) => ({
+          rating: i + 1,
+          label: String(b?.label || DEFAULT_CLOSE_DM_CONFIG.ratingButtons[i].label).trim().slice(0, 20),
+          style: validStyles.has(b?.style) ? b.style : DEFAULT_CLOSE_DM_CONFIG.ratingButtons[i].style,
+        }))
+      : current.ratingButtons;
+
+    const updated = {
+      ...DEFAULT_CLOSE_DM_CONFIG,
+      ...current,
+      enabled: body.enabled !== undefined ? Boolean(body.enabled) : current.enabled,
+      includeTranscript: body.includeTranscript !== undefined ? Boolean(body.includeTranscript) : current.includeTranscript,
+      includeRatingButtons: body.includeRatingButtons !== undefined ? Boolean(body.includeRatingButtons) : current.includeRatingButtons,
+      showTimestamp: body.showTimestamp !== undefined ? Boolean(body.showTimestamp) : current.showTimestamp,
+      embedTitle: typeof body.embedTitle === 'string' ? body.embedTitle.trim().slice(0, 120) : current.embedTitle,
+      embedColor: /^#[0-9a-f]{6}$/i.test(body.embedColor || '') ? body.embedColor.toLowerCase() : current.embedColor,
+      descriptionTemplate: typeof body.descriptionTemplate === 'string' ? body.descriptionTemplate.slice(0, 2000) : current.descriptionTemplate,
+      footerText: typeof body.footerText === 'string' ? body.footerText.trim().slice(0, 200) : current.footerText,
+      ratingButtons,
+      modalTitle: typeof body.modalTitle === 'string' ? body.modalTitle.trim().slice(0, 45) : current.modalTitle,
+      modalLabel: typeof body.modalLabel === 'string' ? body.modalLabel.trim().slice(0, 45) : current.modalLabel,
+      modalPlaceholder: typeof body.modalPlaceholder === 'string' ? body.modalPlaceholder.trim().slice(0, 100) : current.modalPlaceholder,
+      thankYouMessage: typeof body.thankYouMessage === 'string' ? body.thankYouMessage.trim().slice(0, 300) : current.thankYouMessage,
+      feedbackLogChannelId: typeof body.feedbackLogChannelId === 'string' ? body.feedbackLogChannelId.replace(/[^\d]/g, '').slice(0, 22) : current.feedbackLogChannelId,
+    };
+
+    dbSettings.set('closeDmConfig', updated);
+    dbAuditLogs.addAuditLog('CLOSE_DM_SAVED', `Updated Close Ticket DM & Feedback settings (enabled: ${updated.enabled})`, req.adminUser || 'Dashboard Admin');
+    broadcast('settings_updated', dbSettings.all());
+    res.json({ success: true, config: updated });
+  });
+
+  // Payment / Locked UPI QR Configuration + Binance & PayPal Embed Options
+  app.get('/api/payment', (req, res) => {
+    res.json({
+      ...UPI_CONFIG,
+      embedColor: getUpiEmbedColor(),
+      locked: true,
+      allowedRoleIds: getAllowedUpiRoleIds(),
+      binance: getBinanceConfig(),
+      paypal: getPaypalConfig()
+    });
+  });
+
+  app.post('/api/payment/methods', requireAdminAuth, (req, res) => {
+    const body = req.body || {};
+    if (typeof body.upiEmbedColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.upiEmbedColor.trim())) {
+      const color = body.upiEmbedColor.trim().toLowerCase();
+      dbSettings.set('upiEmbedColor', color);
+      dbAuditLogs.addAuditLog('PAYMENT_UPI_COLOR_SAVED', `Updated UPI QR embed accent color to ${color}`, req.adminUser || 'Dashboard Admin');
+    }
+
+    if (body.binance && typeof body.binance === 'object') {
+      const b = body.binance;
+      const cur = getBinanceConfig();
+      const updatedBinance = {
+        ...DEFAULT_BINANCE_CONFIG,
+        ...cur,
+        enabled: b.enabled !== undefined ? Boolean(b.enabled) : cur.enabled,
+        embedTitle: typeof b.embedTitle === 'string' ? b.embedTitle.trim().slice(0, 80) : cur.embedTitle,
+        embedColor: /^#[0-9a-f]{6}$/i.test(b.embedColor || '') ? b.embedColor.toLowerCase() : cur.embedColor,
+        payId: typeof b.payId === 'string' ? b.payId.trim().slice(0, 120) : cur.payId,
+        walletAddress: typeof b.walletAddress === 'string' ? b.walletAddress.trim().slice(0, 160) : cur.walletAddress,
+        network: typeof b.network === 'string' ? b.network.trim().slice(0, 80) : cur.network,
+        description: typeof b.description === 'string' ? b.description.slice(0, 1000) : cur.description,
+        imageUrl: typeof b.imageUrl === 'string' ? b.imageUrl.trim().slice(0, 500) : cur.imageUrl,
+        footerText: typeof b.footerText === 'string' ? b.footerText.trim().slice(0, 200) : cur.footerText,
+      };
+      dbSettings.set('paymentBinance', updatedBinance);
+      dbAuditLogs.addAuditLog('PAYMENT_BINANCE_SAVED', 'Updated Binance Pay embed configuration', req.adminUser || 'Dashboard Admin');
+    }
+
+    if (body.paypal && typeof body.paypal === 'object') {
+      const p = body.paypal;
+      const cur = getPaypalConfig();
+      const updatedPaypal = {
+        ...DEFAULT_PAYPAL_CONFIG,
+        ...cur,
+        enabled: p.enabled !== undefined ? Boolean(p.enabled) : cur.enabled,
+        embedTitle: typeof p.embedTitle === 'string' ? p.embedTitle.trim().slice(0, 80) : cur.embedTitle,
+        embedColor: /^#[0-9a-f]{6}$/i.test(p.embedColor || '') ? p.embedColor.toLowerCase() : cur.embedColor,
+        email: typeof p.email === 'string' ? p.email.trim().slice(0, 120) : cur.email,
+        paypalMeUrl: typeof p.paypalMeUrl === 'string' ? p.paypalMeUrl.trim().slice(0, 200) : cur.paypalMeUrl,
+        noteHint: typeof p.noteHint === 'string' ? p.noteHint.trim().slice(0, 100) : cur.noteHint,
+        description: typeof p.description === 'string' ? p.description.slice(0, 1000) : cur.description,
+        imageUrl: typeof p.imageUrl === 'string' ? p.imageUrl.trim().slice(0, 500) : cur.imageUrl,
+        footerText: typeof p.footerText === 'string' ? p.footerText.trim().slice(0, 200) : cur.footerText,
+      };
+      dbSettings.set('paymentPaypal', updatedPaypal);
+      dbAuditLogs.addAuditLog('PAYMENT_PAYPAL_SAVED', 'Updated PayPal embed configuration', req.adminUser || 'Dashboard Admin');
+    }
+
+    broadcast('settings_updated', dbSettings.all());
+    res.json({
+      success: true,
+      ...UPI_CONFIG,
+      embedColor: getUpiEmbedColor(),
+      locked: true,
+      allowedRoleIds: getAllowedUpiRoleIds(),
+      binance: getBinanceConfig(),
+      paypal: getPaypalConfig()
+    });
+  });
+
+  app.post('/api/payment/roles', requireAdminAuth, (req, res) => {
+    const rawIds = Array.isArray(req.body?.allowedRoleIds) ? req.body.allowedRoleIds : [];
+    const cleanIds = Array.from(new Set(
+      rawIds.map((id) => String(id).trim()).filter((id) => /^\d{15,22}$/.test(id))
+    ));
+    dbSettings.set('upiAllowedRoleIds', cleanIds);
+    dbAuditLogs.addAuditLog(
+      'PAYMENT_ROLES_UPDATED',
+      `Updated /upi_qr authorized Role IDs (${cleanIds.length} role${cleanIds.length === 1 ? '' : 's'})`,
+      req.adminUser || 'Dashboard Admin'
+    );
+    broadcast('settings_updated', dbSettings.all());
+    res.json({
+      success: true,
+      ...UPI_CONFIG,
+      locked: true,
+      allowedRoleIds: cleanIds
+    });
+  });
+
+  app.get('/api/payment/qr-preview', async (req, res) => {
+    const rawAmount = req.query.amount ?? '200';
+    const note = typeof req.query.note === 'string' ? req.query.note : '';
+    try {
+      const pngBuffer = await generateUpiQrPngBuffer({ amount: rawAmount, note });
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(pngBuffer);
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Invalid amount' });
+    }
+  });
+
   // Fetch connected guilds for server selector dropdown
-  app.get('/api/discord/guilds', (req, res) => {
+  app.get('/api/discord/guilds', async (req, res) => {
     const client = getBotClient();
+    const liveCounts = await getLiveAdamCorpCounts();
     const fallbackGuilds = [
       {
-        id: '1',
+        id: '1521227404335513610',
         name: 'ADAM CORPORATION',
-        memberCount: 579,
+        memberCount: liveCounts.memberCount || 0,
         iconUrl: '/adam_corp_logo.jpg',
         categoriesCount: 6,
         textChannelsCount: 28,
         voiceChannelsCount: 5,
         totalChannelsCount: 39
-      },
-      {
-        id: '2',
-        name: "ADAM's Area",
-        memberCount: 142,
-        iconUrl: '/adam_corp_logo.jpg',
-        categoriesCount: 4,
-        textChannelsCount: 18,
-        voiceChannelsCount: 3,
-        totalChannelsCount: 25
       }
     ];
 
@@ -542,14 +787,45 @@ export function createServer(port = 3001) {
     res.json(roles);
   });
 
-  app.get('/api/discord/emojis', (req, res) => {
+  app.get('/api/discord/emojis', async (req, res) => {
+    const knownEmojis = [
+      {
+        id: '1559615872409272419',
+        name: '140268information',
+        animated: false,
+        format: '<:140268information:1559615872409272419>',
+        url: 'https://cdn.discordapp.com/emojis/1559615872409272419.png'
+      },
+      {
+        id: '1553290801528836136',
+        name: 'ClientsEmoji',
+        animated: false,
+        format: '<:ClientsEmoji:1553290801528836136>',
+        url: 'https://cdn.discordapp.com/emojis/1553290801528836136.png'
+      },
+      {
+        id: '1560162157860102264',
+        name: '952298discordstaff',
+        animated: false,
+        format: '<:952298discordstaff:1560162157860102264>',
+        url: 'https://cdn.discordapp.com/emojis/1560162157860102264.png'
+      }
+    ];
+
     const client = getBotClient();
     if (!client || !client.isReady()) {
-      return res.json([]);
+      return res.json(knownEmojis);
     }
     const guild = resolveGuild(client, req.query.guildId);
 
-    if (!guild) return res.json([]);
+    if (!guild) return res.json(knownEmojis);
+
+    try {
+      if (guild.emojis.cache.size === 0) {
+        await guild.emojis.fetch();
+      }
+    } catch (e) {}
+
     const emojis = guild.emojis.cache.map(e => ({
       id: e.id,
       name: e.name,
@@ -557,7 +833,7 @@ export function createServer(port = 3001) {
       format: e.animated ? `<a:${e.name}:${e.id}>` : `<:${e.name}:${e.id}>`,
       url: e.imageURL({ extension: e.animated ? 'gif' : 'png' })
     }));
-    res.json(emojis);
+    res.json(emojis.length > 0 ? emojis : knownEmojis);
   });
 
   app.get('/api/audit-logs', (req, res) => {
