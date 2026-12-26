@@ -712,6 +712,31 @@ export function createServer(port = 3001) {
     res.json({ guilds, botInviteUrl });
   });
 
+  // Protected route to make the bot leave a specific guild
+  app.post('/api/discord/guilds/:guildId/leave', requireAdminAuth, async (req, res) => {
+    const client = getBotClient();
+    if (!client || !client.isReady()) {
+      return res.status(503).json({ error: 'Discord bot is not connected yet.' });
+    }
+    const { guildId } = req.params;
+    const protectedGuildId = process.env.GUILD_ID || '1521227404335513610';
+    if (guildId === protectedGuildId || guildId === '1521227404335513610') {
+      return res.status(400).json({ error: 'Refusing to leave the primary ADAM CORPORATION guild.' });
+    }
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) {
+      return res.status(404).json({ error: `Bot is not in guild ${guildId}.` });
+    }
+    const name = guild.name;
+    try {
+      await guild.leave();
+      dbAuditLogs.addAuditLog('GUILD_LEFT', `Left Discord server "${name}" (${guildId})`, req.adminUser || 'Dashboard Admin');
+      return res.json({ success: true, left: { id: guildId, name }, remainingGuilds: client.guilds.cache.size });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to leave guild.' });
+    }
+  });
+
   app.get('/api/discord/categories', async (req, res) => {
     const client = getBotClient();
     const fallbackCategories = [
