@@ -21,12 +21,15 @@ function formatUtcTimestamp(value) {
 }
 
 function makeAvatarFallbackDataUri(name) {
-  const label = String(name || 'U').trim().slice(0, 5) || 'U';
-  const safe = label
+  const normalized = String(name || 'U').normalize('NFKD').replace(/[^\x20-\x7E]/g, '').trim();
+  const safeChars = normalized
+    ? Array.from(normalized).slice(0, 2).join('').toUpperCase()
+    : 'U';
+  const safe = safeChars
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" rx="40" fill="#1e1f22"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e5e7eb" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">${safe}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" rx="40" fill="#1e1f22"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e5e7eb" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="700">${safe}</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
