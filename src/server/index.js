@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { dbPanels, dbTickets, dbSettings, dbAuditLogs } from '../db/database.js';
-import { getBotClient, deployPanelEmbed, registerSlashCommands } from '../bot/index.js';
+import { getBotClient, deployPanelEmbed, registerSlashCommands, PRIMARY_GUILD_ID } from '../bot/index.js';
 import { generateDiscordHtmlTranscript } from '../bot/transcriptGenerator.js';
 import { UPI_CONFIG, getAllowedUpiRoleIds, getUpiEmbedColor, generateUpiQrPngBuffer } from '../bot/upiQr.js';
 import { getBinanceConfig, getPaypalConfig, DEFAULT_BINANCE_CONFIG, DEFAULT_PAYPAL_CONFIG } from '../bot/paymentMethods.js';
@@ -134,14 +134,17 @@ export function createServer(port = 3001) {
     const client = getBotClient();
     const rawToken = process.env.DISCORD_TOKEN;
     const token = rawToken ? rawToken.trim().replace(/^["']|["']$/g, '') : null;
+    const isReady = client ? client.isReady() : false;
     res.json({
       status: 'ok',
       hasToken: Boolean(token),
       tokenLength: token ? token.length : 0,
       botClientCreated: Boolean(client),
-      botReady: client ? client.isReady() : false,
+      botReady: isReady,
       botUser: client?.user ? client.user.tag : null,
       guildsCount: client?.guilds?.cache?.size || 0,
+      primaryGuildJoined: Boolean(isReady && client.guilds.cache.has(PRIMARY_GUILD_ID)),
+      ping: isReady ? client.ws.ping : null,
       timestamp: new Date().toISOString()
     });
   });

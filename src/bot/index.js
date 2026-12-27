@@ -14,7 +14,7 @@ import {
   PermissionFlagsBits
 } from 'discord.js';
 import dotenv from 'dotenv';
-import { dbPanels } from '../db/database.js';
+import { dbPanels, dbAuditLogs } from '../db/database.js';
 import { 
   handleTicketButtonInteraction, 
   handleTicketSelectMenuInteraction,
@@ -31,9 +31,39 @@ dotenv.config();
 
 let clientInstance = null;
 let wsBroadcastFn = null;
+let watchdogInterval = null;
+let consecutiveNotReady = 0;
+
+export const PRIMARY_GUILD_ID = process.env.GUILD_ID || '1521227404335513610';
 
 export function getBotClient() {
   return clientInstance;
+}
+
+function startGatewayWatchdog(broadcastWs) {
+  if (watchdogInterval) clearInterval(watchdogInterval);
+  watchdogInterval = setInterval(() => {
+    const active = clientInstance;
+    if (!active) return;
+
+    if (active.isReady()) {
+      consecutiveNotReady = 0;
+      if (!active.guilds.cache.has(PRIMARY_GUILD_ID)) {
+        console.warn(`[Discord Bot Watchdog] ⚠️ Bot is online (${active.user?.tag}) but NOT in primary guild ${PRIMARY_GUILD_ID}! Guilds count: ${active.guilds.cache.size}`);
+      }
+      return;
+    }
+
+    consecutiveNotReady++;
+    console.warn(`[Discord Bot Watchdog] ⚠️ Client not ready (check ${consecutiveNotReady}, wsStatus=${active.ws?.status})`);
+    if (consecutiveNotReady >= 2) {
+      consecutiveNotReady = 0;
+      console.warn('[Discord Bot Watchdog] 🔁 Rebuilding Discord Gateway client to recover from stuck disconnect...');
+      active.destroy().catch(() => {});
+      initBot(broadcastWs, 1).catch(() => {});
+    }
+  }, 5 * 60 * 1000);
+  if (typeof watchdogInterval.unref === 'function') watchdogInterval.unref();
 }
 
 export async function initBot(broadcastWs, attempt = 1) {
@@ -118,9 +148,22 @@ export async function initBot(broadcastWs, attempt = 1) {
     console.log(`[Discord Bot] Shard ${id} reconnecting to Discord Gateway...`);
   });
 
+  client.on('shardError', (error, id) => {
+    console.error(`[Discord Bot] Shard ${id} encountered a WebSocket error:`, error.message);
+  });
+
   // ClientReady replaces deprecated ready event in discord.js v14/v15
   client.once(Events.ClientReady, async () => {
-    console.log(`[Discord Bot] ✅ Logged in successfully as ${client.user.tag}`);
+    consecutiveNotReady = 0;
+    console.log(`[Discord Bot] ✅ Logged in successfully as ${client.user.tag} (guilds: ${client.guilds.cache.size})`);
+    if (!client.guilds.cache.has(PRIMARY_GUILD_ID)) {
+      console.warn(`[Discord Bot] ⚠️ Primary guild ${PRIMARY_GUILD_ID} is MISSING from bot guilds! Re-invite URL: https://discord.com/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`);
+      dbAuditLogs.addAuditLog(
+        'GUILD_MISSING',
+        `Bot started online but is missing from primary server ${PRIMARY_GUILD_ID} (currently in ${client.guilds.cache.size} server(s)).`,
+        'System Watchdog'
+      );
+    }
     try {
       for (const [id, g] of client.guilds.cache) {
         try {
@@ -135,6 +178,7 @@ export async function initBot(broadcastWs, attempt = 1) {
         console.log(`[Discord Bot] ✨ Applied profile "${profileRes.statusText || 'live members'}" with Vampyre Neon style.`);
       }
       startLiveStatusLoop(client);
+      startGatewayWatchdog(broadcastWs);
     } catch (readyErr) {
       console.error('[Discord Bot] Error during ready cache/command registration:', readyErr.message);
     }
@@ -146,9 +190,26 @@ export async function initBot(broadcastWs, attempt = 1) {
       await registerSlashCommands(client);
       await applyBotProfile(client);
       console.log(`[Discord Bot] Joined guild "${guild.name}" (${guild.id}) — registered commands & applied profile.`);
+      dbAuditLogs.addAuditLog(
+        'GUILD_JOINED',
+        `Joined server "${guild.name}" (${guild.id}) — registered slash commands & applied profile.`,
+        'Discord Gateway'
+      );
     } catch (e) {
       console.warn(`[Discord Bot] GuildCreate setup warning:`, e.message);
     }
+  });
+
+  // Audit log when bot is kicked, banned, or removed from a guild
+  client.on(Events.GuildDelete, async (guild) => {
+    const guildName = guild?.name || 'Unknown Server';
+    const guildId = guild?.id || 'unknown';
+    console.warn(`[Discord Bot] 🚨 Removed/left guild "${guildName}" (${guildId})! Remaining guilds: ${client.guilds.cache.size}`);
+    dbAuditLogs.addAuditLog(
+      'GUILD_REMOVED',
+      `Bot was removed/kicked/banned from server "${guildName}" (${guildId}). Check Server Audit Log and Anti-Nuke whitelist.`,
+      'Discord Gateway'
+    );
   });
 
   client.on('interactionCreate', async (interaction) => {
