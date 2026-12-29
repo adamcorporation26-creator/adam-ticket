@@ -95,7 +95,18 @@ export default function App() {
       }
     };
 
-    return () => socket.close();
+    // Poll live bot connection status every 30s so removals show up immediately
+    const statusTimer = setInterval(() => {
+      fetch('/api/bot/status')
+        .then(r => r.json())
+        .then(data => setBotStatus(data))
+        .catch(() => {});
+    }, 30000);
+
+    return () => {
+      clearInterval(statusTimer);
+      socket.close();
+    };
   }, []);
 
   const getAuthHeaders = () => {
@@ -221,6 +232,32 @@ export default function App() {
             activeServer={stats?.activeServer}
             onLogout={handleLogout}
           />
+
+          {botStatus?.online && botStatus?.primaryGuildJoined === false && (
+            <div className="mx-6 mt-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 backdrop-blur-md">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-rose-300 font-semibold text-[13px]">
+                  <span className="inline-block w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+                  Bot Removed From Primary Server ({botStatus.primaryGuildId || '1521227404335513610'})
+                </div>
+                <p className="text-[11.5px] text-rose-200/80 leading-relaxed">
+                  <strong>{botStatus.username || 'Adam Corp#2627'}</strong> is online, but is not currently in <strong>ADAM CORPORATION</strong> — button clicks will show <em>&quot;This interaction failed&quot;</em> until re-invited.
+                  {botStatus.lastRemoval?.timestamp && (
+                    <> Last event: <span className="font-mono">{new Date(botStatus.lastRemoval.timestamp).toLocaleString()}</span>.</>
+                  )}
+                  {' '}Redeploy <strong>adam-security-bot</strong> (commit <span className="font-mono">fbe882f</span>) so Anti-Nuke keeps this bot whitelisted permanently.
+                </p>
+              </div>
+              <a
+                href={botStatus.botInviteUrl || 'https://discord.com/oauth2/authorize?client_id=1553095078460002454&permissions=8&scope=bot%20applications.commands'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 inline-flex items-center justify-center rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[12px] font-semibold px-3.5 py-2 transition-colors"
+              >
+                Re-Invite Bot
+              </a>
+            </div>
+          )}
 
           <main key={currentTab} className="flex-1 overflow-y-auto pb-12 xa-page-enter">
           {currentTab === 'dashboard' && (

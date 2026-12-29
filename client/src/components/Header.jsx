@@ -42,14 +42,33 @@ export default function Header({ botStatus, currentTabTitle, activeServer, onLog
       {/* Right controls */}
       <div className="flex items-center gap-2.5 shrink-0">
         {/* System Status */}
-        <div className="hidden sm:flex items-center gap-2 bg-white/[0.03] border border-white/[0.08] px-3 py-1.5 rounded-full text-[11px] font-mono">
+        <div
+          className={`hidden sm:flex items-center gap-2 border px-3 py-1.5 rounded-full text-[11px] font-mono ${
+            botStatus?.online && botStatus?.primaryGuildJoined === false
+              ? 'bg-rose-500/15 border-rose-500/40'
+              : 'bg-white/[0.03] border-white/[0.08]'
+          }`}
+          title={
+            botStatus?.online && botStatus?.primaryGuildJoined === false
+              ? 'Bot is online on Render, but missing from ADAM CORPORATION server'
+              : undefined
+          }
+        >
           <Circle
             className={`w-1.5 h-1.5 fill-current ${
-              botStatus?.online ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+              botStatus?.online
+                ? botStatus?.primaryGuildJoined === false
+                  ? 'text-rose-400 animate-pulse'
+                  : 'text-emerald-400 animate-pulse'
+                : 'text-amber-400'
             }`}
           />
-          <span className="text-zinc-300">
-            {botStatus?.online ? botStatus?.username : 'Offline Mode'}
+          <span className={botStatus?.online && botStatus?.primaryGuildJoined === false ? 'text-rose-300' : 'text-zinc-300'}>
+            {botStatus?.online
+              ? botStatus?.primaryGuildJoined === false
+                ? 'Not in Server'
+                : botStatus?.username
+              : 'Offline Mode'}
           </span>
         </div>
 

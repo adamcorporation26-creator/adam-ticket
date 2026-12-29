@@ -79,6 +79,37 @@ export function normalizeName(str) {
 }
 
 
+// Serialized per-guild ticket channel delete queue so rapid mass ticket closes
+// cannot trip Anti-Nuke channelDelete threshold (2/30s) or heatSystem (55/25 decay).
+const guildDeleteQueues = new Map(); // guildId -> { lastDeleteAt: number, chain: Promise<void> }
+const SAFE_DELETE_INITIAL_DELAY_MS = 10 * 1000;
+const SAFE_DELETE_COOLDOWN_MS = 135 * 1000; // Ensures heat (55, decay 25/min) drops to 0 before next delete
+
+function scheduleSafeChannelDelete(channel, reason = 'Ticket closed by user/staff') {
+  const guildId = channel?.guild?.id || 'global';
+  const entry = guildDeleteQueues.get(guildId) || { lastDeleteAt: 0, chain: Promise.resolve() };
+  guildDeleteQueues.set(guildId, entry);
+
+  const now = Date.now();
+  const earliestNext = Math.max(now + SAFE_DELETE_INITIAL_DELAY_MS, entry.lastDeleteAt + SAFE_DELETE_COOLDOWN_MS);
+  const isQueued = earliestNext > now + SAFE_DELETE_INITIAL_DELAY_MS;
+  entry.lastDeleteAt = earliestNext;
+
+  entry.chain = entry.chain.then(async () => {
+    const waitMs = Math.max(0, earliestNext - Date.now());
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    await channel.delete(reason).catch((err) => {
+      if (err?.code !== 10003) {
+        console.warn(`[Ticket Close] Could not delete #${channel?.name || channel?.id}:`, err.message);
+      }
+    });
+  }).catch(() => {});
+
+  return { isQueued, deleteAtMs: earliestNext, waitSeconds: Math.round((earliestNext - now) / 1000) };
+}
+
 /**
  * Handles Button clicks to open a ticket (shows intake modal or creates ticket)
  */
@@ -651,9 +682,10 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
         broadcastWs('ticket_closed', targetTicket);
       }
 
-      // Lock channel: revoke send message permission from author
+      // Lock channel immediately: hide & revoke send permission from ticket author
       if (targetTicket.authorId) {
         await channel.permissionOverwrites.edit(targetTicket.authorId, {
+          ViewChannel: false,
           SendMessages: false
         }).catch(() => {});
       }
@@ -835,14 +867,15 @@ export async function handleTicketControlButtons(interaction, broadcastWs) {
       }).catch(e => console.error('Error sending log transcript to channel:', e));
     }
 
-    // Notify channel of countdown and delete safely after 10 seconds
-    await channel.send({
-      content: '🔒 **Ticket Closed**: Transcript saved. This channel will be permanently deleted in 10 seconds...'
-    }).catch(() => {});
+    // Notify channel and schedule safe serialized delete (prevents Anti-Nuke mass channel-delete bans)
+    const delPlan = scheduleSafeChannelDelete(channel, 'Ticket closed by user/staff');
+    const countdownMsg = delPlan.isQueued
+      ? `🔒 **Ticket Closed**: Transcript saved and user removed. Safe auto-delete queued (~${delPlan.waitSeconds}s) to prevent Anti-Nuke rate triggers.`
+      : '🔒 **Ticket Closed**: Transcript saved. This channel will be permanently deleted in 10 seconds...';
 
-    setTimeout(async () => {
-      await channel.delete('Ticket closed by user/staff').catch(() => {});
-    }, 10000);
+    await channel.send({
+      content: countdownMsg
+    }).catch(() => {});
   }
 
   // 4. Handle Claim Button

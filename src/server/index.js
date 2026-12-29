@@ -242,26 +242,42 @@ export function createServer(port = 3001) {
     return res.json({ success: result.ok, result });
   });
 
-  // Bot Status
+  // Bot Status (includes primary guild presence + latest removal alert)
   app.get('/api/bot/status', (req, res) => {
     const client = getBotClient();
     const rawToken = process.env.DISCORD_TOKEN;
+    const botInviteUrl = `https://discord.com/oauth2/authorize?client_id=${process.env.CLIENT_ID || '1553095078460002454'}&permissions=8&scope=bot%20applications.commands`;
+    const logs = dbAuditLogs.get('logs', []);
+    const lastRemoval = Array.isArray(logs)
+      ? logs.find((l) => l.action === 'GUILD_REMOVED' || l.action === 'GUILD_MISSING') || null
+      : null;
+
     if (!client || !client.user) {
       return res.json({
         online: false,
         username: null,
         ping: 0,
         guildsCount: 0,
+        primaryGuildId: PRIMARY_GUILD_ID,
+        primaryGuildJoined: false,
+        botInviteUrl,
+        lastRemoval,
         hasToken: Boolean(rawToken),
         status: client ? (client.isReady() ? 'ready' : 'connecting') : (rawToken ? 'initializing' : 'missing_token')
       });
     }
+    const isReady = client.isReady();
+    const primaryGuildJoined = Boolean(isReady && client.guilds.cache.has(PRIMARY_GUILD_ID));
     return res.json({
       online: true,
       username: client.user.tag,
       avatar: client.user.displayAvatarURL(),
       ping: client.ws.ping,
       guildsCount: client.guilds.cache.size,
+      primaryGuildId: PRIMARY_GUILD_ID,
+      primaryGuildJoined,
+      botInviteUrl,
+      lastRemoval,
       status: 'ready'
     });
   });
